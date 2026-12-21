@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-21)
 
 - **A new recognition model, parisaocr-fa-0.2, about 30 times faster on a CPU,
   with no PyTorch and no Kraken.** A CNN with a transformer encoder (CTC, 5.8

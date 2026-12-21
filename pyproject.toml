@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "parisaocr"
-version = "0.7.3"
+version = "0.8.0"
 description = "Open-source OCR for printed Persian: PP-OCR line detection and a CNN + transformer line recognizer trained on Persian books, on the CPU with ONNX Runtime"
 readme = "README.md"
 license = "Apache-2.0"

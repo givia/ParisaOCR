@@ -19,7 +19,7 @@ the earlier Kraken model (the kraken extra), Tesseract models and the Surya
 detector are supported for comparison, and
 `parisaocr cut` cuts the lines of scanned books for building training data.
 """
-__version__ = "0.7.3"
+__version__ = "0.8.0"
 
 
 def __getattr__(name):  # the interface loads the models' runtimes; only load them when asked for
