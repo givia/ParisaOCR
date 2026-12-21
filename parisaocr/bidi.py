@@ -7,7 +7,9 @@ deletes ZWNJ, the Persian half-space, and it gives every line the same base
 direction, so a Latin-only line such as "1. Vercingétorix" is trained as
 "Vercingétorix .1". Here the Unicode bidi algorithm of kraken.lib.bidi runs
 with ZWNJ protected (swapped for U+00A6, a neutral that stays in place between
-two letters) and with the base direction taken from the line itself.
+two letters) and with the base direction taken from the line itself. The
+algorithm is a copy of Kraken's (parisaocr/_bidi, Apache-2.0), so this works
+without Kraken installed.
 """
 import unicodedata
 
@@ -23,7 +25,7 @@ def base_direction(text):
 
 def to_display(text, base=None):
     """Display (left-to-right visual) order of a line in reading order; ZWNJ kept."""
-    from kraken.lib.bidi import get_display
+    from ._bidi import get_display
     base = base or base_direction(text)
     return get_display(text.replace(ZWNJ, PLACEHOLDER), base_dir=base).replace(PLACEHOLDER, ZWNJ)
 
@@ -31,7 +33,7 @@ def to_display(text, base=None):
 def to_logical(display, base=None):
     """Reading order of a line in display order, and for each character of the result the index
     of the display character it came from (to carry character positions along)."""
-    from kraken.lib.bidi import get_display_map
+    from ._bidi import get_display_map
     base = base or base_direction(display)
     text, order = get_display_map(display.replace(ZWNJ, PLACEHOLDER), base_dir=base)
     return text.replace(PLACEHOLDER, ZWNJ), order

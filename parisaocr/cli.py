@@ -19,7 +19,9 @@ from .pipeline import Options, recognize_batch
 from .reader import TesseractReader
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BUNDLED_MODEL = pathlib.Path(__file__).resolve().parent / "models" / "parisaocr-fa-0.1.safetensors"
+MODELS = pathlib.Path(__file__).resolve().parent / "models"
+BUNDLED_MODEL = MODELS / "parisaocr-fa-0.2.onnx"               # the default reader (ONNX Runtime, CPU)
+KRAKEN_MODEL = MODELS / "parisaocr-fa-0.1.safetensors"         # the earlier Kraken model: --model kraken
 DEFAULT_TESSDATA = os.environ.get("PARISAOCR_TESSDATA", str(ROOT / "dist/tessdata_contrib/fas_print/best"))
 DEFAULT_LANG = os.environ.get("PARISAOCR_LANG", "fas_print")
 SMALL_TEXT_PX = 14  # median line height (original page pixels) below which accuracy drops clearly
@@ -32,8 +34,10 @@ ENGINE_KEYS = ("model", "detector", "min_width", "max_width", "batch", "cpu", "p
 def engine_args(p, default_model="default"):
     g = p.add_argument_group("engine")
     g.add_argument("--model", default=default_model,
-                   help="recognition model: default (the ParisaOCR model shipped with the package), "
-                        "kraken:MODEL.safetensors (another Kraken model), or TESSDATA_DIR:LANG[:EXTRA ARGS] for Tesseract "
+                   help="recognition model: default (the ParisaOCR model shipped with the package, run with ONNX "
+                        "Runtime), onnx:MODEL.onnx (another model exported by ocrfa), kraken (the earlier ParisaOCR "
+                        "model, 0.1) or kraken:MODEL.safetensors (needs the kraken extra), or "
+                        "TESSDATA_DIR:LANG[:EXTRA ARGS] for Tesseract "
                         f"(the cut command defaults to the fas_print Tesseract model, {DEFAULT_TESSDATA}:{DEFAULT_LANG})")
     g.add_argument("--detector", default="ppocr:v6-small:1.3",
                    help="line detector: ppocr[:VERSION-SIZE[:UNCLIP]] (PaddleOCR weights via RapidOCR on ONNX Runtime, "
@@ -53,13 +57,39 @@ def engine_args(p, default_model="default"):
     g.add_argument("--redo", action="store_true", help="ignore cached detection and existing output")
 
 
+def model_kind(model):
+    """"onnx", "kraken" or "tesseract" for a --model specification."""
+    if model == "default" or model.startswith("onnx:"):
+        return "onnx"
+    if model == "kraken" or model.startswith("kraken:"):
+        return "kraken"
+    return "tesseract"
+
+
+def model_path(model):
+    """The model file of an onnx or kraken --model specification."""
+    if model == "default":
+        return BUNDLED_MODEL
+    if model == "kraken":
+        return KRAKEN_MODEL
+    return pathlib.Path(model.split(":", 1)[1])
+
+
 def build_engine(opts):
-    if opts.model == "default" or opts.model.startswith("kraken:"):
-        import torch
-        from .kraken_reader import KrakenReader
-        path = BUNDLED_MODEL if opts.model == "default" else opts.model.split(":", 1)[1]
-        reader = KrakenReader(path, "cuda:0" if torch.cuda.is_available() and not opts.cpu else "cpu")
+    kind = model_kind(opts.model)
+    if kind == "onnx":
+        from .onnx_reader import OnnxReader
+        reader = OnnxReader(model_path(opts.model))
         fallback, short_conf = False, 80.0  # the single-line retry is a Tesseract remedy
+    elif kind == "kraken":
+        try:
+            import torch
+            from .kraken_reader import KrakenReader
+            import kraken  # noqa: F401
+        except ImportError:
+            raise SystemExit("parisaocr: Kraken models need the kraken extra: pip install 'parisaocr[kraken]'")
+        reader = KrakenReader(model_path(opts.model), "cuda:0" if torch.cuda.is_available() and not opts.cpu else "cpu")
+        fallback, short_conf = False, 80.0
     else:
         tessdata, lang, *extra = opts.model.split(":", 2)
         reader = TesseractReader(tessdata, lang, shlex.split(extra[0]) if extra else [])

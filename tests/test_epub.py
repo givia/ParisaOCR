@@ -6,7 +6,6 @@ import zipfile
 
 import pytest
 
-pytest.importorskip("kraken")
 from book import CHAPTERS, NOTE, STAMP, make_book  # noqa: E402
 
 

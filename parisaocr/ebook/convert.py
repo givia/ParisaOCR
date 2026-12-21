@@ -62,22 +62,22 @@ def convert(opts, read, marks=None):
         print(f"parisaocr: {who}: {expected}; nothing was sent (run with --llm to label them)")
         raise SystemExit(0)
 
-    if (opts.model == "default" or opts.model.startswith("kraken:")) and os.environ.get("PARISAOCR_NOTENUM", "1") != "0" \
-            and not source.notenum_current(ocr_dir):
+    from ..cli import model_kind, model_path
+    own_model = model_kind(opts.model) in ("onnx", "kraken")   # a CTC model of ours: it can re-read digits
+    if own_model and os.environ.get("PARISAOCR_NOTENUM", "1") != "0" and not source.notenum_current(ocr_dir):
         try:  # note numbers the line reader lost, re-read from the image (cached with the OCR)
             from . import notenum
-            from ..cli import BUNDLED_MODEL
-            import torch
-            device = "cpu" if getattr(opts, "cpu", False) or not torch.cuda.is_available() else "cuda:0"
-            notenum.reread(ocr_dir, BUNDLED_MODEL if opts.model == "default" else opts.model[7:], device)
+            device = "cpu"
+            if model_kind(opts.model) == "kraken" and not getattr(opts, "cpu", False):
+                import torch
+                device = "cuda:0" if torch.cuda.is_available() else "cpu"
+            notenum.reread(ocr_dir, model_path(opts.model), device)
         except Exception as e:  # noqa: BLE001  a help, not a step the book needs: it is converted without them
             print(f"parisaocr: note numbers not re-read ({type(e).__name__}: {str(e)[:200]}); converting without them",
                   flush=True)
-    if opts.model == "default" or opts.model.startswith("kraken:"):  # footnote markers read on their own: the same model
+    if own_model:  # footnote markers read on their own: the same model
         from . import markernum
-        from ..cli import BUNDLED_MODEL
-        markernum.configure(BUNDLED_MODEL if opts.model == "default" else opts.model[7:],
-                            "cpu" if getattr(opts, "cpu", False) else None)
+        markernum.configure(model_path(opts.model), "cpu" if getattr(opts, "cpu", False) else None)
     print("parisaocr: page layout", flush=True)
     progress.emit("layout")
     ps = source.load(ocr_dir)

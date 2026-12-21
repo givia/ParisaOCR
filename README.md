@@ -1,8 +1,8 @@
 # ParisaOCR (پریسا اوسی‌آر)
 
 Open-source OCR for printed Persian. It reads scanned book pages about as well
-as Google's Gemini Flash models, runs on your own machine (CPU or GPU, no
-internet needed), and costs a few cents per thousand pages to run.
+as Google's Gemini Flash models, runs on your own machine (on the CPU, no GPU
+or internet needed), and costs a few cents per thousand pages to run.
 
 **Status: preview.** It works well on printed Persian books and
 documents; see [Known limitations](#known-limitations). Feedback with example
@@ -16,9 +16,9 @@ pages is very welcome.
 pip install parisaocr
 ```
 
-Python 3.10 to 3.13. The two models (text-line detector and recognizer, 22 MB)
-are included. PyTorch is installed as a dependency of Kraken; a GPU is used
-when one is available, otherwise the CPU (about 5 to 10 seconds per page).
+Python 3.10 to 3.13. The two models (text-line detector and recognizer, 16 MB)
+are included and run on the CPU with ONNX Runtime; no GPU and no PyTorch are
+needed (under a second per page on a recent desktop CPU).
 For PDF input, Poppler's command-line tools must be installed
 (`poppler-utils` on Debian and Ubuntu, `poppler` on Arch, Homebrew and conda-forge).
 
@@ -226,20 +226,21 @@ for line in ocr.lines("page.png"):  # reading order
 
 Measured on material the model never saw in training.
 
-| Test set | ParisaOCR 0.1 | Gemini 3.8 Flash | Tesseract fas_print¹ |
-|---|---|---|---|
-| 32 book pages from 11 books, verified text: words found | **96.7%** | 94.7% | 94.7% |
-| 750 lines from the same books: character error, ignoring spaces | 0.39% | 0.36% | 1.19% |
-| same lines: word error | **6.1%** | 7.9% | 7.3% |
-| 74 printed pages of [PersianML/persian-ocr-benchmark](https://huggingface.co/datasets/PersianML/persian-ocr-benchmark): words found | 77.9% | 81.7% | 71.1% |
-| cost per 1,000 pages | about $0.14 (consumer GPU at $0.60/h) | $2.86 (list price) | about $0.10 |
+| Test set | ParisaOCR 0.2 model | ParisaOCR 0.1 model | Gemini 3.8 Flash | Tesseract fas_print¹ |
+|---|---|---|---|---|
+| 32 book pages from 11 books, verified text: words found | **97.0%** | 96.7% | 94.7% | 94.7% |
+| 750 lines from the same books: character error, ignoring spaces | **0.27%** | 0.39% | 0.36% | 1.19% |
+| same lines: word error | **5.1%** | 6.1% | 7.9% | 7.3% |
+| 5,528 footnote markers in 20 books (Gemini labels): read right and attached to their word | **81.8%** | 43.9% | | |
+| 74 printed pages of [PersianML/persian-ocr-benchmark](https://huggingface.co/datasets/PersianML/persian-ocr-benchmark): words found | 78.7% | 77.9% | **81.7%** | 71.1% |
+| reading a line on a CPU (4 threads) | **8 ms** | 270 ms | | |
 
 ¹ Our earlier Persian Tesseract model ([tessdata_contrib](https://github.com/tesseract-ocr/tessdata_contrib/pull/19)),
 reading the lines found by the Surya detector.
 
 On the benchmark the gap to Gemini comes mostly from very small,
 low-resolution scans (lines under about 16 pixels high), where Gemini reads
-about 78% of the words and ParisaOCR 74%. Many benchmark pages are hard even
+about 78% of the words and ParisaOCR (0.1 model) 74%. Many benchmark pages are hard even
 for a human reader, and its page-level character error (about 40% for every
 reader) mostly measures reading order on multi-column pages.
 
@@ -267,8 +268,9 @@ as a guide rather than a precise ranking. Details in [MODEL_CARD.md](MODEL_CARD.
    text lines, run with ONNX Runtime.
 2. **Crops.** Each line is cut out with a margin that keeps the dots above and
    below the letters; neighbouring lines inside the margin are painted over.
-3. **Reading.** A Kraken recognition model (PP-OCR-style architecture, CTC)
-   trained for Persian print reads each line. ParisaOCR turns the model's
+3. **Reading.** A recognition model trained for Persian print (a CNN with a
+   transformer encoder and a CTC head, run with ONNX Runtime) reads each line
+   whole, without cutting it into letters. ParisaOCR turns the model's
    visual-order output into reading order itself, keeping the half-space
    (ZWNJ), and with each line's own direction, so English lines and footnotes
    come out right.
@@ -276,13 +278,16 @@ as a guide rather than a precise ranking. Details in [MODEL_CARD.md](MODEL_CARD.
 
 The model was trained on about 83,000 lines from about 200 scanned Persian
 books, labelled automatically with Gemini, plus about 90,000 synthetic lines
-(Persian and English text, special characters, low-resolution copies). See
+(Persian and English text, special characters, low-resolution copies), then
+fine-tuned on about 85,000 lines with footnote markers. See
 [MODEL_CARD.md](MODEL_CARD.md), and the modules in [docs/architecture.md](docs/architecture.md).
 
 ## Other models and detectors
 
-`--model` accepts another Kraken model (`kraken:model.safetensors`) or a
-Tesseract model (`TESSDATA_DIR:LANG`); `--detector` accepts other PP-OCR sizes
+`--model` accepts the earlier recognizer (`kraken`) or another Kraken model
+(`kraken:model.safetensors`), both after `pip install parisaocr[kraken]`,
+another ONNX model of ours (`onnx:model.onnx`) or a Tesseract model
+(`TESSDATA_DIR:LANG`); `--detector` accepts other PP-OCR sizes
 (`ppocr:v6-medium`), Kraken's segmenter (`kraken`), or Surya (`surya`, after
 `pip install parisaocr[surya]`; note that Surya's weights are free only for
 research, personal use and small companies). `parisaocr cut` cuts the lines of
@@ -305,7 +310,7 @@ is PaddleOCR's (Apache-2.0); see [NOTICE](NOTICE).
 
 پریسا اوسی‌آر یک اوسی‌آر متن‌باز برای متن چاپی فارسی است. صفحه‌های اسکن‌شدهٔ کتاب را
 تقریباً هم‌اندازهٔ مدل‌های Gemini Flash گوگل می‌خواند، روی رایانهٔ خودتان اجرا می‌شود
-(بدون نیاز به اینترنت، با CPU یا GPU) و هزینهٔ اجرایش برای هر هزار صفحه چند سنت است.
+(بدون نیاز به اینترنت و GPU، با CPU) و هزینهٔ اجرایش برای هر هزار صفحه چند سنت است.
 
 **وضعیت: پیش‌نمایش.** روی کتاب‌ها و اسناد چاپی فارسی خوب کار می‌کند. محدودیت‌ها
 را پایین‌تر ببینید. بازخورد همراه با صفحهٔ نمونه بسیار ارزشمند است.

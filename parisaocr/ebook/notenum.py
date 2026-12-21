@@ -24,7 +24,11 @@ MIN_CONF = 80.0
 
 
 def digits_reader(model_path, device):
-    """A KrakenReader whose decoding can only produce ALLOWED characters (and the CTC blank)."""
+    """A reader whose decoding can only produce ALLOWED characters (and the CTC blank): the bundled ONNX model
+    (or another .onnx file), else a Kraken model on DEVICE."""
+    if str(model_path).endswith(".onnx"):
+        from ..onnx_reader import OnnxReader
+        return OnnxReader(model_path, allowed=ALLOWED)
     import torch
     from ..kraken_reader import KrakenReader
     reader = KrakenReader(model_path, device=device)

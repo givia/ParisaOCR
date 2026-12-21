@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+- **A new recognition model, parisaocr-fa-0.2, about 30 times faster on a CPU,
+  with no PyTorch and no Kraken.** A CNN with a transformer encoder (CTC, 5.8
+  million parameters, lines scaled to 64 pixels high), trained from scratch on
+  the same lines as 0.1 with stronger shape augmentation (stroke weight,
+  slant, elastic warping, very small print), then fine-tuned on lines with
+  footnote markers; it ships quantized to 8 bits (6.1 MB) and runs with ONNX
+  Runtime, which the line detector already used. On a CPU (4 threads, Ryzen 9
+  7950X) a line takes about 8 ms instead of 270 ms, so recognition is about
+  0.25 s for a page of 30 lines instead of 8 s; a GPU is no longer needed,
+  and PyTorch is no longer installed (a fresh install with its dependencies
+  is about 550 MB).
+- **Footnote markers are read much better.** On 5,528 markers labelled by
+  Gemini in 20 books not used for training, the line reader reads the marker
+  right and attached to its word 81.8% of the time instead of 43.9% (two- and
+  three-digit markers: 74.0% instead of 39.4%); with the markers re-read on
+  their own as well, 86.4% of 2,597 multi-digit markers are right instead of
+  69.7%.
+- Accuracy elsewhere is about the same or better: on the 750 verified lines
+  the character error ignoring spaces is 0.27% (0.39%), word error 5.1%
+  (6.1%); 32 verified pages: 97.0% of words found (96.7%); 74 benchmark pages:
+  78.7% (77.9%); lines in unseen fonts: 2.0% (2.3%). It trails 0.1 slightly
+  on six held-out books labelled by Gemini (0.93% against 0.84%).
+- EPUB structure, without a language model, through the whole converter: on
+  8 held-out books with a human-made truth, footnotes found 63% instead of 57%,
+  linked at their marker 80% instead of 78%, chapter titles right 90% instead
+  of 84%, chapters found 58% instead of 57%, section headings found 60%
+  instead of 63%; on the 15 development books, footnotes found 93% instead of
+  92% and linked 86.2% instead of 85.5%, chapters found 94% instead of 96%. Single
+  books move both ways: in one book a contents page with large light-grey
+  page numbers, which the line boxes cut in half, is now read with wrong
+  numbers, and 7 of its 12 chapters are missed instead of none.
+- `--model kraken` reads with the earlier model, 0.1, and
+  `--model kraken:PATH` with another Kraken model; both need
+  `pip install 'parisaocr[kraken]'`. `--model onnx:PATH` takes another model
+  exported by the training code.
+- Fixed: the re-read footnote markers of a second recognition model of the
+  same book (`markernum.json`) were kept in the first model's OCR directory,
+  so the two models overwrote each other's readings.
+
 ## 0.7.3 (2026-11-27)
 
 - **Every page of a multi-page TIFF is read** (#1, reported with a patch by

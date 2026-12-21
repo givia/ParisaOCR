@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "parisaocr"
 version = "0.7.3"
-description = "Open-source OCR for printed Persian: PP-OCR line detection and a Kraken recognizer trained on Persian books"
+description = "Open-source OCR for printed Persian: PP-OCR line detection and a CNN + transformer line recognizer trained on Persian books, on the CPU with ONNX Runtime"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -26,14 +26,14 @@ dependencies = [
     "pillow",
     "numpy",
     "rapidocr>=3.9",
-    "onnxruntime",
-    "kraken==7.1.1",  # pinned: parisaocr/kraken_reader.py works around two 7.1.1 issues (mittagessen/kraken#809, #810)
+    "onnxruntime",    # the line detector and the recognizer
     "reportlab",      # searchable PDF: the invisible text layer
     "pikepdf",        # searchable PDF: laying the text layer over an input PDF
-    "scipy",          # EPUB: footnote markers found in the page image (also a Kraken dependency)
+    "scipy",          # EPUB: footnote markers found in the page image
 ]
 
 [project.optional-dependencies]
+kraken = ["kraken==7.1.1"]  # --model kraken: the earlier recognizer; pinned, parisaocr/kraken_reader.py works around two 7.1.1 issues (mittagessen/kraken#809, #810)
 surya = ["surya-ocr"]  # the earlier detector; its weights are free only for research, personal use and small companies
 
 [project.urls]
@@ -45,7 +45,7 @@ Model = "https://huggingface.co/givia/ParisaOCR"
 parisaocr = "parisaocr.cli:main"
 
 [tool.setuptools]
-packages = ["parisaocr", "parisaocr.ebook", "parisaocr.app"]
+packages = ["parisaocr", "parisaocr._bidi", "parisaocr.ebook", "parisaocr.app"]
 
 [tool.setuptools.package-data]
 parisaocr = ["models/*.safetensors", "models/*.onnx", "models/roles/*.npz", "fonts/*.ttf", "fonts/*.txt", "app/static/*", "ebook/static/*"]

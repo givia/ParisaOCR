@@ -32,8 +32,8 @@ SECTIONS = {
 
 ENGINE = [
     ("engine", "model", "مدل بازشناسی", "Recognition model",
-     "مدل پریسا اوسی‌آر همراه بسته (default)؛ مدل‌های دیگر: kraken:PATH، یا TESSDATA:LANG برای Tesseract",
-     "default: the ParisaOCR model shipped with the package; or kraken:PATH, or TESSDATA:LANG for Tesseract",
+     "مدل پریسا اوسی‌آر همراه بسته (default)؛ مدل‌های دیگر: onnx:PATH، مدل قبلی (kraken) یا kraken:PATH با افزونهٔ kraken، یا TESSDATA:LANG برای Tesseract",
+     "default: the ParisaOCR model shipped with the package; or onnx:PATH, the earlier model (kraken) or kraken:PATH with the kraken extra, or TESSDATA:LANG for Tesseract",
      {"suggest": ["default"]}),
     ("engine", "detector", "آشکارساز سطر", "Line detector", "", "",
      {"suggest": ["ppocr:v6-small:1.3", "ppocr:v6-medium:1.3", "surya", "kraken"]}),

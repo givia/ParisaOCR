@@ -11,7 +11,6 @@ import zipfile
 
 import pytest
 
-pytest.importorskip("kraken")
 from book import make_book  # noqa: E402
 
 from parisaocr.ebook import corrections, decisions, issues, labels, marks as marks_mod, review, source  # noqa: E402

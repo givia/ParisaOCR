@@ -3,18 +3,19 @@ license: apache-2.0
 language:
 - fa
 - en
-library_name: kraken
+library_name: onnx
 pipeline_tag: image-to-text
 tags:
 - ocr
 - persian
 - farsi
 - text-recognition
-- kraken
-- ppocr
+- onnx
+- ctc
+- transformer
 ---
 
-# ParisaOCR recognition model 0.1
+# ParisaOCR recognition model 0.2
 
 A text-line recognizer for printed Persian, the reading model of
 [ParisaOCR](https://github.com/givia/ParisaOCR). It reads one cropped line
@@ -28,21 +29,28 @@ parisaocr ocr page.png
 
 ## Model
 
-- Architecture: Kraken 7.1's `ppocrv6` recognizer (PP-OCR-style convolutional
-  backbone with an SVTR neck and a CTC head), variant `small`, about 3 million
-  parameters; input lines are scaled to 96 pixels high.
+- Architecture: a convolutional network (four stages of residual blocks, 48 to
+  192 channels) that turns every 4-pixel-wide column of the line into one
+  frame, a transformer encoder (4 layers, width 256, 4 heads; a depthwise
+  convolution gives the positions) that lets every frame see the whole line,
+  and a CTC head. 5.8 million parameters; input lines are scaled to 64 pixels
+  high. Written and trained from scratch in PyTorch.
 - Output: Persian and Latin letters, Persian and Latin digits, punctuation,
   common symbols (٪ % ٫ ٬ × ÷ ° ± $ € £ and more), diacritics and the
   zero-width non-joiner (ZWNJ, half-space); 182 classes.
-- File: `parisaocr-fa-0.1.safetensors`, 12 MB.
+- File: `parisaocr-fa-0.2.onnx`, 6.1 MB: ONNX, BatchNorm folded into the
+  convolutions, weights and activations quantized to 8 bits (static, calibrated
+  on 300 training lines). The 8-bit model reads the same as the float one
+  within noise (character error 0.93% against 0.93% on 3,088 validation lines;
+  81.9% against 82.1% of 5,652 footnote markers). The alphabet and configuration are
+  in the file's metadata.
+- Speed: about 8 ms per line on a CPU with 4 threads (Ryzen 9 7950X), with
+  ONNX Runtime; more threads are slower, the work of one batch being too small
+  to share.
 
-**Use it through ParisaOCR.** Plain `kraken ocr` gives worse results with this
-model, for two reasons we reported to Kraken: PP-OCR models must see inputs
-padded to the training width (mittagessen/kraken#810, otherwise characters are
-invented at the start of Persian lines), and Kraken's bidi reordering deletes
-the ZWNJ (mittagessen/kraken#809). The model was trained on labels put into
-visual order by ParisaOCR's own reordering (`parisaocr/bidi.py`, with each
-line's own base direction), which ParisaOCR also applies to its output.
+The model was trained on labels in visual (left-to-right) order, made by
+ParisaOCR's own reordering (`parisaocr/bidi.py`, with each line's own base
+direction and the ZWNJ kept), which ParisaOCR also applies to its output.
 
 ## Training data
 
@@ -66,25 +74,43 @@ line's own base direction), which ParisaOCR also applies to its output.
 - **Synthetic lines** were rendered with Tesseract's text2image and degraded to
   look like scans (blur, noise, resolution loss, JPEG, binarization). Wikipedia
   text is licensed CC BY-SA 4.0.
-- **Training.** From scratch for 12 epochs on a first set (round one, about
-  100 books), fine-tuned for 4 epochs with the ZWNJ kept, then fine-tuned for 4
-  epochs on the set above (round two). One RTX 4070 Ti, about 15 GPU hours in
-  total. Validation used 6 whole books held out of training.
+- **Augmentation.** Besides scan damage (blur, resolution loss, horizontal
+  stretch), the letter shapes themselves were varied: strokes made bolder or
+  thinner, slant, a smooth random elastic warp of 1 to 2.5 pixels, and very
+  small print (lines shrunk to 16-28 pixels and enlarged again). This was the
+  largest single gain: the character error on lines in unseen fonts went from
+  2.95% to 1.84%, and in one decorative font from 13% to 6.6%.
+- **Training.** From scratch for 6 epochs on the set above (AdamW, learning rate
+  1e-3 with warmup and cosine decay, bf16), then fine-tuned for 3 epochs
+  (learning rate 3e-4) on 85,289 lines with footnote markers from other books
+  of the same collection. One RTX 4070 Ti, about 1.2 GPU hours in all.
+  Validation used 6 whole books held out of training.
+- **The 0.1 model** (`parisaocr-fa-0.1.safetensors`, `--model kraken`) is
+  Kraken 7.1's `ppocrv6` recognizer (PP-OCR-style, SVTR neck, CTC, about 3
+  million parameters, 96 pixels high), trained on the same lines for 12 + 4 + 4
+  epochs with Kraken, about 15 GPU hours.
 
 ## Evaluation
 
 All test material is from books and fonts that were not used for training.
 
-| Test set | This model | Gemini 3.8 Flash | Gemini 3.7 Flash | Tesseract fas_print |
-|---|---|---|---|---|
-| 750 human-verified lines, 11 books: character error, ignoring spaces | 0.39% | 0.36% | 0.25% | 1.19% |
-| same: character error | 1.28% | 1.62% | 1.34% | 1.67% |
-| same: word error | 6.1% | 7.9% | 6.8% | 7.3% |
-| 32 pages of those books (ParisaOCR pipeline): words found | 96.7% | 94.7% (whole page) | | 94.7% |
-| 946 English lines, unseen fonts: character error | 0.24% | | | |
-| 1,000 mixed Persian-English lines, unseen fonts: character error | 4.8% | | | |
-| 992 lines dense in special characters, unseen fonts: character error | 6.0% | | | |
-| 74 printed pages, PersianML/persian-ocr-benchmark: words found | 77.9% | 81.7% | | 71.1% |
+| Test set | This model (0.2) | 0.1 model | Gemini 3.8 Flash | Gemini 3.7 Flash | Tesseract fas_print |
+|---|---|---|---|---|---|
+| 750 human-verified lines, 11 books: character error, ignoring spaces | 0.27% | 0.39% | 0.36% | 0.25% | 1.19% |
+| same: character error | 1.04% | 1.28% | 1.62% | 1.34% | 1.67% |
+| same: word error | 5.1% | 6.1% | 7.9% | 6.8% | 7.3% |
+| 32 pages of those books (ParisaOCR pipeline): words found | 97.0% | 96.7% | 94.7% (whole page) | | 94.7% |
+| 3,088 lines of 6 held-out books (Gemini labels): character error, ignoring spaces | 0.93% | 0.84% | | | |
+| 5,528 footnote markers on 20 books (Gemini labels): read right and attached to their word | 81.8% | 43.9% | | | |
+| same, two- and three-digit markers | 74.0% | 39.4% | | | |
+| 1,999 Persian lines in 5 unseen fonts: character error, ignoring spaces | 2.0%¹ | 2.3% | | | |
+| 946 English lines, unseen fonts: character error | 0.18%¹ | 0.24% | | | |
+| 1,000 mixed Persian-English lines, unseen fonts: character error | 4.8%¹ | 4.8% | | | |
+| 992 lines dense in special characters, unseen fonts: character error | 6.0%¹ | 6.0% | | | |
+| 74 printed pages, PersianML/persian-ocr-benchmark: words found | 78.7% | 77.9% | 81.7% | | 71.1% |
+
+¹ Measured with the model before 8-bit quantization, which reads the same
+within noise on the sets measured both ways.
 
 The verified lines keep the spacing of the print; the model and Gemini write
 standard spelling, so measures that count spaces penalize both slightly. The

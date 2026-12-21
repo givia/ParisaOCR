@@ -11,10 +11,18 @@ It includes:
   ONNX conversion distributed by RapidOCR (https://github.com/RapidAI/RapidOCR),
   also under the Apache License, Version 2.0.
 
-- parisaocr/models/parisaocr-fa-0.1.safetensors: a text recognition model
-  trained with Kraken (https://github.com/mittagessen/kraken, Apache License,
-  Version 2.0). See MODEL_CARD.md for its training data, including synthetic
-  lines rendered from Persian and English Wikipedia text (CC BY-SA 4.0).
+- parisaocr/models/parisaocr-fa-0.2.onnx: the default text recognition model,
+  trained with our own code (PyTorch) on the same data as the 0.1 model. See
+  MODEL_CARD.md for its training data, including synthetic lines rendered from
+  Persian and English Wikipedia text (CC BY-SA 4.0).
+
+- parisaocr/models/parisaocr-fa-0.1.safetensors: the earlier text recognition
+  model, trained with Kraken (https://github.com/mittagessen/kraken, Apache
+  License, Version 2.0), used with --model kraken.
+
+- parisaocr/_bidi: the Unicode bidirectional algorithm of Kraken 7.1.1
+  (kraken/lib/bidi), Copyright Benjamin Kiessling, licensed under the Apache
+  License, Version 2.0, copied unchanged except for one import.
 
 - parisaocr/fonts/Vazirmatn-*.ttf: the Vazirmatn font, Regular and Bold
   (https://github.com/rastikerdar/vazirmatn), Copyright 2015 The Vazirmatn

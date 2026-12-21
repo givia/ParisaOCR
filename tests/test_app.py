@@ -358,7 +358,6 @@ def test_app_command_line():
 
 def test_real_ocr_job(tmp_path):
     """The real command, run by the app's runner on one page."""
-    pytest.importorskip("kraken")
     store = jobs.Store(tmp_path / "home")
     try:
         job = store.create("ocr", "", {"format": "txt,jsonl", "cpu": True}, [str(DATA / "sahel-200dpi.png")])

@@ -6,7 +6,6 @@ import subprocess
 
 import pytest
 
-pytest.importorskip("kraken")
 pytest.importorskip("pikepdf")
 from test_ocr import DATA  # noqa: E402
 

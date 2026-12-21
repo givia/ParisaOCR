@@ -54,7 +54,7 @@ def _get_reader():
     if _reader is None:
         from .notenum import digits_reader
         device = _settings["device"]
-        if device is None:
+        if device is None and not _model().endswith(".onnx"):   # the ONNX reader runs on the CPU
             import torch
             device = "cuda:0" if torch.cuda.is_available() else "cpu"
         _reader = digits_reader(_model(), device)
@@ -84,7 +84,9 @@ class _Cache:
 
 
 def _cache_for(page):
-    ocr_dir = pathlib.Path(page.image).resolve().parent.parent  # OCR_DIR/pages/p-NNN.png
+    # OCR_DIR/pages/p-NNN.png. Not resolve(): an OCR directory of another model borrows `pages` from the first one as a
+    # symlink (`source.ocr_dir_for`), and its readings belong in its own directory, not in the first one's.
+    ocr_dir = pathlib.Path(page.image).absolute().parent.parent
     c = _caches.get(ocr_dir)
     if c is None or c.model != pathlib.Path(_model()).name:
         c = _caches[ocr_dir] = _Cache(ocr_dir)

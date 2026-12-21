@@ -3,7 +3,6 @@ import pytest
 
 from parisaocr.fa_text import canonical, relaxed
 
-pytest.importorskip("kraken")
 from parisaocr.bidi import base_direction, to_display, to_logical  # noqa: E402
 
 

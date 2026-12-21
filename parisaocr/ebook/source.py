@@ -64,13 +64,11 @@ class Page:
 
 
 def model_name(model):
-    """A directory name for a recognition model spec: the bundled model's file name for "default",
-    the file name for kraken:PATH, the language for a Tesseract TESSDATA:LANG."""
-    if model == "default":
-        from ..cli import BUNDLED_MODEL
-        return BUNDLED_MODEL.stem
-    if model.startswith("kraken:"):
-        return pathlib.Path(model[7:]).stem
+    """A directory name for a recognition model spec: the model file's name for "default", "kraken",
+    onnx:PATH and kraken:PATH, the language for a Tesseract TESSDATA:LANG."""
+    from ..cli import model_kind, model_path
+    if model_kind(model) != "tesseract":
+        return model_path(model).stem
     return model.split(":")[1] if ":" in model else pathlib.Path(model).stem
 
 

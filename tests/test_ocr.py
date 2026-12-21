@@ -4,7 +4,6 @@ import pathlib
 
 import pytest
 
-pytest.importorskip("kraken")
 DATA = pathlib.Path(__file__).parent / "data"
 
 
