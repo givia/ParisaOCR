@@ -5,3 +5,6 @@ dist/
 .venv/
 *.pyc
 .pytest_cache/
+
+# web page: copied from parisaocr/models by web/tools/build.py
+web/models/

@@ -1,0 +1,114 @@
+// The models, off the page's main thread so it stays responsive while pages are read.
+//
+// Messages in:  { id, type: 'load', threads, gpu: 'auto' | 'on' | 'off' }
+//               { id, type: 'page', name, width, height, data: ArrayBuffer (RGBA) }
+// Messages out: { id, type: 'progress', stage }
+//               { id, threads, gpu, seconds }  /  { id, page }  /  { id, error }
+//
+// With a WebGPU adapter that is a real GPU, both models run on it: the line detector as is and the
+// recognizer as a float model (int8 operators run slowly there, on the CPU). Measured in Chromium on an
+// RTX 4070 Ti, 12 pages: 0.83 s a page against 1.29 s on 8 CPU threads, words found the same. Otherwise
+// both run on the CPU (WASM, int8 recognizer), and the larger WebGPU runtime is never downloaded.
+
+import { Detector } from './detector.js';
+import { hocr, pageText, readPage } from './pipeline.js';
+import { Reader } from './reader.js';
+
+/** @type {Detector | null} */
+let detector = null;
+/** @type {Reader | null} */
+let reader = null;
+let engine = '';
+
+/** Requests run one after another: a session cannot run twice at the same time. */
+let queue = Promise.resolve();
+
+/** A WebGPU adapter backed by a real GPU, or null (no WebGPU, or only a software fallback). */
+async function gpuAdapter() {
+  const gpu = /** @type {any} */ (navigator).gpu;
+  if (!gpu) return null;
+  try {
+    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+    return adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter) ? adapter : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {URL} models @param {string} name */
+async function bytes(models, name) {
+  const response = await fetch(new URL(name, models));
+  if (!response.ok) throw new Error(`${name}: ${response.status} ${response.statusText}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+/** @param {number} threads @param {'auto' | 'on' | 'off'} gpu */
+async function load(threads, gpu = 'auto') {
+  const started = performance.now();
+  const models = new URL('../models/', import.meta.url);
+  const meta = await (await fetch(new URL('recognizer.json', models))).json();
+  const adapter = gpu === 'off' ? null : await gpuAdapter();
+  if (adapter) {
+    try {
+      const ort = await import('../vendor/ort/ort.webgpu.min.mjs');
+      setup(ort, threads);
+      ort.env.webgpu.adapter = adapter;
+      const options = { executionProviders: ['webgpu'], graphOptimizationLevel: 'all' };
+      // one after the other: onnxruntime-web refuses to create two WebGPU sessions at once
+      const [detBytes, recBytes] = await Promise.all([bytes(models, meta.detector), bytes(models, meta.gpuModel)]);
+      const det = await ort.InferenceSession.create(detBytes, options);
+      const rec = await ort.InferenceSession.create(recBytes, options);
+      detector = new Detector(ort, det);
+      // all lines of a page in one batch: the GPU is not slower with long batches, and fewer runs are faster
+      reader = new Reader(ort, rec, meta, { maxPixels: 20000 });
+      engine = `parisaocr web; ${meta.gpuModel}; onnxruntime-web ${ort.env.versions.common} webgpu`;
+      return { threads: ort.env.wasm.numThreads, gpu: true, seconds: (performance.now() - started) / 1000 };
+    } catch (e) {
+      if (gpu === 'on') throw e;
+      console.warn('WebGPU failed, reading on the CPU:', e);
+    }
+  }
+  const ort = await import('../vendor/ort/ort.wasm.min.mjs');
+  setup(ort, threads);
+  const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+  const [det, rec] = await Promise.all([meta.detector, meta.model].map(async (name) => ort.InferenceSession.create(await bytes(models, name), options)));
+  detector = new Detector(ort, det);
+  reader = new Reader(ort, rec, meta);
+  engine = `parisaocr web; ${meta.model}; onnxruntime-web ${ort.env.versions.common}`;
+  return { threads: ort.env.wasm.numThreads, gpu: false, seconds: (performance.now() - started) / 1000 };
+}
+
+/** @param {any} ort @param {number} threads */
+function setup(ort, threads) {
+  ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href; // our own copy, never a CDN
+  ort.env.wasm.numThreads = threads;
+  ort.env.wasm.proxy = false; // already in a worker
+}
+
+/** @param {{ id: number, name: string, width: number, height: number, data: ArrayBuffer }} msg */
+async function page(msg) {
+  if (!detector || !reader) throw new Error('the models are not loaded');
+  const rgba = { width: msg.width, height: msg.height, data: new Uint8ClampedArray(msg.data) };
+  const p = await readPage(rgba, detector, reader, (stage) => self.postMessage({ id: msg.id, type: 'progress', stage }));
+  return {
+    page: {
+      text: pageText(p.columns),
+      hocr: hocr(msg.name, msg.name, p.width, p.height, p.columns, engine),
+      lines: p.columns.flat().map((l) => ({ bbox: l.bbox, conf: l.conf })),
+      smallText: p.smallText,
+      seconds: p.seconds,
+    },
+  };
+}
+
+self.onmessage = (/** @type {MessageEvent} */ event) => {
+  const msg = event.data;
+  queue = queue.then(async () => {
+    try {
+      const result = msg.type === 'load' ? await load(msg.threads, msg.gpu) : await page(msg);
+      self.postMessage({ id: msg.id, ...result });
+    } catch (e) {
+      self.postMessage({ id: msg.id, error: String(e instanceof Error ? e.message : e) });
+    }
+  });
+};

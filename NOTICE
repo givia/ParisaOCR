@@ -30,3 +30,18 @@ It includes:
   (parisaocr/fonts/OFL-Vazirmatn.txt). It is embedded, subset, in the
   invisible text layer of the searchable PDFs ParisaOCR writes, and whole in
   the EPUB books it writes, under the same license.
+
+The web page in web/ (not part of the Python package) also includes:
+
+- web/vendor/ort: ONNX Runtime Web 1.31.1 (https://github.com/microsoft/onnxruntime),
+  Copyright Microsoft Corporation, licensed under the MIT License (web/vendor/ort/LICENSE).
+
+- web/vendor/pdfjs: PDF.js 6.5.438 (https://github.com/mozilla/pdf.js), Copyright
+  Mozilla Foundation, licensed under the Apache License, Version 2.0, with its
+  character maps (Adobe, web/vendor/pdfjs/cmaps/LICENSE), standard fonts (Foxit
+  and Liberation, web/vendor/pdfjs/standard_fonts/LICENSE_*) and image decoders
+  (JBIG2, OpenJPEG, QCMS, web/vendor/pdfjs/wasm/LICENSE_*) under their own licenses.
+
+- web/js/bidi.js: a JavaScript port of parisaocr/_bidi (Kraken, Apache License,
+  Version 2.0, see above); web/js/bidi-data.js is generated from its Unicode
+  Character Database tables (Unicode License v3).

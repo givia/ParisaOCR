@@ -1,0 +1,28 @@
+:root { --ink: #1d2330; --muted: #5d6677; --line: #d9dde5; --accent: #1e6ec8; --bg: #f6f7f9; font-family: Vazirmatn, Tahoma, "Noto Sans Arabic", sans-serif; color: var(--ink); background: var(--bg); }
+@media (prefers-color-scheme: dark) { :root { --ink: #e6e9ef; --muted: #a3abba; --line: #3a4150; --accent: #6aa8f0; --bg: #161a21; } }
+body { margin: 0 auto; max-width: 1240px; padding: 1.5rem; line-height: 1.7; }
+header h1 { margin: 0; font-size: 1.6rem; }
+header h1 span { color: var(--accent); }
+header p, footer p { color: var(--muted); margin: .3rem 0 1rem; }
+#drop { display: flex; flex-direction: column; align-items: center; gap: .2rem; border: 2px dashed var(--line); border-radius: 12px; padding: 2rem 1rem; cursor: pointer; text-align: center; }
+#drop.over, #drop:hover { border-color: var(--accent); }
+#drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+#drop span { color: var(--muted); font-size: .9rem; }
+details { margin: .8rem 0; color: var(--muted); }
+details label { margin-inline-end: 1rem; }
+details input { width: 5rem; }
+.controls { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+#status { flex: 1; margin: .5rem 0; }
+#status.error { color: #c0392b; }
+button { font: inherit; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 8px; padding: .2rem .8rem; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+#pages { display: grid; gap: 1.2rem; }
+.page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr auto; gap: .6rem 1rem; border: 1px solid var(--line); border-radius: 12px; padding: 1rem; }
+.page h2 { grid-column: 1 / -1; margin: 0; font-size: 1rem; direction: ltr; text-align: right; }
+.page canvas { width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
+.page textarea { width: 100%; min-height: 24rem; box-sizing: border-box; font: inherit; line-height: 1.9; border: 1px solid var(--line); border-radius: 8px; padding: .6rem; background: transparent; color: var(--ink); resize: vertical; }
+.page.busy textarea { opacity: .6; }
+.page .bar { grid-column: 1 / -1; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: .9rem; }
+.page .bar span { margin-inline-end: auto; }
+.page .warn { grid-column: 1 / -1; margin: 0; color: #b9770e; font-size: .9rem; }
+@media (max-width: 760px) { .page { grid-template-columns: 1fr; } }
