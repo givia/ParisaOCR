@@ -1,11 +1,16 @@
-// The page: files in (images or PDFs), pages decoded here (PDFs with pdf.js), read by the worker,
-// text and hOCR out. Nothing leaves the browser.
+// The page: files in (images or PDFs), their pages listed at once and read one after another by the
+// worker; any page can be looked at while the others are read (a page not read yet is read next).
+// Out: text, hOCR and a searchable PDF. Nothing leaves the browser.
 
 const $ = (/** @type {string} */ sel) => /** @type {HTMLElement} */ (document.querySelector(sel));
-const statusEl = $('#status'), listEl = $('#pages'), input = /** @type {HTMLInputElement} */ ($('#files'));
-const drop = $('#drop'), cancelBtn = /** @type {HTMLButtonElement} */ ($('#cancel')), allBtn = /** @type {HTMLButtonElement} */ ($('#all'));
+const statusEl = $('#status'), barEl = /** @type {HTMLProgressElement} */ ($('#bar'));
+const input = /** @type {HTMLInputElement} */ ($('#files')), work = $('#work'), drop = $('#drop');
+const listEl = $('#pages'), viewEl = $('#view'), textEl = $('#text'), linesEl = $('#lines');
+const sheetImg = /** @type {HTMLImageElement} */ ($('#sheet-img')), boxesEl = $('#sheet-boxes');
+const cancelBtn = /** @type {HTMLButtonElement} */ ($('#cancel')), downloads = /** @type {HTMLDetailsElement} */ ($('#downloads'));
 const firstIn = /** @type {HTMLInputElement} */ ($('#first')), lastIn = /** @type {HTMLInputElement} */ ($('#last'));
 const dpiIn = /** @type {HTMLSelectElement} */ ($('#dpi'));
+const SVG = 'http://www.w3.org/2000/svg';
 
 const fa = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
 // Up to 8 CPU threads (?threads=N in the address to change it): measured in Chromium on 32 pages, 4 threads
@@ -15,9 +20,27 @@ const THREADS = Number(params.get('threads')) || Math.max(1, Math.min(8, navigat
 // The graphics card is used when the browser offers one through WebGPU (?gpu=off to read on the CPU,
 // ?gpu=on to fail rather than fall back).
 const GPU = params.get('gpu') === 'off' ? 'off' : params.get('gpu') === 'on' ? 'on' : 'auto';
+const PREVIEW_WIDTH = 1400, THUMB_WIDTH = 160;
 
-/** For tests and benchmarks: what was read, page by page. */
-const state = /** @type {any} */ (window).parisaocr = { ready: false, busy: false, results: /** @type {any[]} */ ([]), threads: 0, gpu: false };
+/**
+ * @typedef {{ name: string, stem: string, kind: 'pdf' | 'image', file: File, pdf?: any, bytes?: Uint8Array, dpi: number, pages: Page[], heading?: HTMLElement }} Doc
+ * @typedef {{ doc: Doc, n: number, name: string, status: 'waiting' | 'reading' | 'done' | 'error',
+ *   width?: number, height?: number, view?: number[], rotate?: number, existing?: string,
+ *   thumb?: string, preview?: string, result?: any, seconds?: number, error?: string, el?: HTMLButtonElement }} Page
+ */
+
+/** For tests and benchmarks: what was read, page by page, and the documents. */
+const state = /** @type {any} */ (window).parisaocr = {
+  ready: false, busy: false, results: /** @type {any[]} */ ([]), threads: 0, gpu: false, docs: /** @type {Doc[]} */ ([]),
+};
+/** @type {Doc[]} */
+const docs = state.docs;
+/** @type {Page[]} */
+const queue = [];
+/** @type {Page | null} */
+let current = null;
+
+// ---- the worker ------------------------------------------------------------------------------
 
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let nextId = 1;
@@ -45,6 +68,7 @@ function status(text, error = false) {
   statusEl.classList.toggle('error', error);
 }
 
+let readyText = '';
 const loading = (async () => {
   status('در حال بارگذاری مدل‌ها (بار اول ۱۷ تا ۳۱ مگابایت)…');
   const threads = crossOriginIsolated ? THREADS : 1;
@@ -52,75 +76,65 @@ const loading = (async () => {
   state.threads = r.threads;
   state.gpu = r.gpu;
   state.ready = true;
-  status(r.gpu
-    ? 'آماده است. خواندن با کارت گرافیک (WebGPU).'
-    : `آماده است. ${fa.format(r.threads)} رشته‌ی پردازشی${crossOriginIsolated ? '' : ' (این میزبان چندرشته‌ای را اجازه نمی‌دهد؛ کندتر است)'}.`);
+  readyText = r.gpu
+    ? 'خواندن با کارت گرافیک (WebGPU).'
+    : `${fa.format(r.threads)} رشته‌ی پردازشی${crossOriginIsolated ? '' : ' (این میزبان چندرشته‌ای را اجازه نمی‌دهد؛ کندتر است)'}.`;
+  if (!state.busy) status(`آماده است. ${readyText}`);
 })().catch((e) => status(`مدل‌ها بارگذاری نشدند: ${e.message}`, true));
 
-let cancelled = false;
-cancelBtn.onclick = () => { cancelled = true; };
+// ---- files in --------------------------------------------------------------------------------
 
-input.onchange = () => { if (input.files?.length) run([...input.files]); };
-drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
-drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', (e) => {
-  e.preventDefault();
-  drop.classList.remove('over');
-  if (e.dataTransfer?.files.length) run([...e.dataTransfer.files]);
-});
-
-/** @typedef {{ name: string, image: () => Promise<ImageData> }} PageSource */
-
-/** @param {File[]} files */
-async function run(files) {
-  if (state.busy) return;
-  await loading;
-  if (!state.ready) return;
-  state.busy = true;
-  cancelled = false;
-  cancelBtn.hidden = false;
-  allBtn.hidden = true;
-  listEl.replaceChildren();
-  state.results = [];
-  try {
-    /** @type {PageSource[]} */
-    const pages = [];
-    for (const f of files) pages.push(...(await sources(f)));
-    let done = 0, seconds = 0;
-    for (const p of pages) {
-      if (cancelled) break;
-      status(`صفحه‌ی ${fa.format(done + 1)} از ${fa.format(pages.length)}: آماده‌سازی تصویر…`);
-      const img = await p.image();
-      const card = pageCard(p.name, img);
-      const t = performance.now();
-      const r = await call({ type: 'page', name: p.name, width: img.width, height: img.height, data: img.data.buffer.slice(0) }, [],
-        (stage) => status(`صفحه‌ی ${fa.format(done + 1)} از ${fa.format(pages.length)}: ${stage === 'detect' ? 'پیدا کردن خط‌ها' : 'خواندن خط‌ها'}…`));
-      const wall = (performance.now() - t) / 1000;
-      seconds += wall;
-      done++;
-      fillCard(card, p.name, img, r.page, wall);
-      state.results.push({ name: p.name, text: r.page.text, hocr: r.page.hocr, seconds: wall, detect: r.page.seconds.detect, read: r.page.seconds.read, lines: r.page.lines.length });
-    }
-    status(`${fa.format(done)} صفحه خوانده شد${cancelled ? ' (متوقف شد)' : ''}؛ میانگین ${fa.format(done ? seconds / done : 0)} ثانیه برای هر صفحه.`);
-    allBtn.hidden = done === 0;
-  } catch (e) {
-    status(`خطا: ${e instanceof Error ? e.message : e}`, true);
-  } finally {
-    state.busy = false;
-    cancelBtn.hidden = true;
-    input.value = '';
-  }
+input.onchange = () => { if (input.files?.length) addFiles([...input.files]); input.value = ''; };
+drop.onclick = () => input.click();
+for (const el of [work, drop]) {
+  el.addEventListener('dragover', (e) => { e.preventDefault(); work.classList.add('over'); });
+  el.addEventListener('dragleave', () => work.classList.remove('over'));
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    work.classList.remove('over');
+    if (e.dataTransfer?.files.length) addFiles([...e.dataTransfer.files]);
+  });
 }
 
-/** The pages of one file. @param {File} file @returns {Promise<PageSource[]>} */
-async function sources(file) {
+/** @type {Promise<any> | null} */
+let pdfjsLib = null;
+function pdfjs() {
+  pdfjsLib ??= import('../vendor/pdfjs/pdf.min.mjs').then((m) => {
+    m.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+    return m;
+  });
+  return pdfjsLib;
+}
+
+/** @param {File[]} files */
+async function addFiles(files) {
+  for (const file of files) {
+    try {
+      const doc = await openDoc(file);
+      if (!doc.pages.length) continue;
+      docs.push(doc);
+      listDoc(doc);
+      queue.push(...doc.pages);
+    } catch (e) {
+      status(`${file.name}: باز نشد (${e instanceof Error ? e.message : e})`, true);
+    }
+  }
+  if (!docs.length) return;
+  drop.hidden = true;
+  listEl.hidden = viewEl.hidden = textEl.hidden = false;
+  if (!current) show(docs[0].pages[0]);
+  pump();
+}
+
+/** @param {File} file @returns {Promise<Doc>} */
+async function openDoc(file) {
   const stem = file.name.replace(/\.[^.]+$/, '');
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
-    const pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+    const lib = await pdfjs();
+    const bytes = new Uint8Array(await file.arrayBuffer());
     const vendor = new URL('../vendor/pdfjs/', import.meta.url).href;
-    const doc = await pdfjs.getDocument({
-      data: new Uint8Array(await file.arrayBuffer()),
+    const pdf = await lib.getDocument({
+      data: bytes.slice(), // pdf.js takes its buffer away to its worker; the searchable PDF needs the file
       // pdf.js draws the glyphs itself: with the browser's font loading, embedded Persian fonts are
       // not used on an OffscreenCanvas and the text comes out in a fallback font, letters unjoined
       disableFontFace: true,
@@ -128,107 +142,372 @@ async function sources(file) {
       standardFontDataUrl: `${vendor}standard_fonts/`,
       wasmUrl: `${vendor}wasm/`, // JBIG2 and JPEG 2000 decoders, common in scanned books
     }).promise;
-    const first = Math.max(1, Number(firstIn.value) || 1), last = Math.min(doc.numPages, Number(lastIn.value) || doc.numPages);
-    const dpi = Number(dpiIn.value) || 300;
-    const out = [];
-    for (let n = first; n <= last; n++) {
-      out.push({
-        name: `${stem}-${String(n).padStart(3, '0')}`,
-        image: async () => {
-          const page = await doc.getPage(n);
-          const viewport = page.getViewport({ scale: dpi / 72 });
-          const canvas = new OffscreenCanvas(Math.round(viewport.width), Math.round(viewport.height));
-          const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
-          ctx.fillStyle = '#fff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          await page.render({ canvasContext: /** @type {any} */ (ctx), canvas: /** @type {any} */ (canvas), viewport }).promise;
-          page.cleanup();
-          return ctx.getImageData(0, 0, canvas.width, canvas.height);
-        },
-      });
+    const first = Math.max(1, Number(firstIn.value) || 1), last = Math.min(pdf.numPages, Number(lastIn.value) || pdf.numPages);
+    /** @type {Doc} */
+    const doc = { name: file.name, stem, kind: 'pdf', file, pdf, bytes, dpi: Number(dpiIn.value) || 300, pages: [] };
+    for (let n = first; n <= last; n++) doc.pages.push({ doc, n, name: `${stem}-${String(n).padStart(3, '0')}`, status: 'waiting' });
+    return doc;
+  }
+  /** @type {Doc} */
+  const doc = { name: file.name, stem, kind: 'image', file, dpi: 0, pages: [] };
+  doc.pages.push({ doc, n: 1, name: stem, status: 'waiting' });
+  return doc;
+}
+
+// ---- reading -----------------------------------------------------------------------------------
+
+let pumping = false, cancelled = false;
+cancelBtn.onclick = () => { cancelled = true; cancelBtn.disabled = true; };
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  state.busy = true;
+  cancelled = false;
+  cancelBtn.hidden = false;
+  cancelBtn.disabled = false;
+  barEl.hidden = false;
+  try {
+    await loading;
+    if (!state.ready) return;
+    while (!cancelled) {
+      const p = queue.shift();
+      if (!p) break;
+      if (p.status !== 'waiting') continue;
+      await read(p);
     }
-    return out;
-  }
-  return [{
-    name: stem,
-    image: async () => {
-      const bitmap = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
-      ctx.fillStyle = '#fff'; // transparent parts read as white paper
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      return ctx.getImageData(0, 0, canvas.width, canvas.height);
-    },
-  }];
-}
-
-/** @param {string} name @param {ImageData} img */
-function pageCard(name, img) {
-  const card = document.createElement('article');
-  card.className = 'page busy';
-  const h = document.createElement('h2');
-  h.textContent = name;
-  const canvas = document.createElement('canvas');
-  const s = Math.min(1, 560 / img.width);
-  canvas.width = Math.round(img.width * s);
-  canvas.height = Math.round(img.height * s);
-  createImageBitmap(img).then((b) => { canvas.getContext('2d')?.drawImage(b, 0, 0, canvas.width, canvas.height); b.close(); });
-  const text = document.createElement('textarea');
-  text.readOnly = true;
-  text.dir = 'rtl';
-  text.placeholder = 'در حال خواندن…';
-  const bar = document.createElement('div');
-  bar.className = 'bar';
-  card.append(h, canvas, text, bar);
-  listEl.append(card);
-  return card;
-}
-
-/** @param {HTMLElement} card @param {string} name @param {ImageData} img @param {any} page @param {number} wall */
-function fillCard(card, name, img, page, wall) {
-  card.classList.remove('busy');
-  const canvas = /** @type {HTMLCanvasElement} */ (card.querySelector('canvas'));
-  const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
-  const s = canvas.width / img.width;
-  ctx.lineWidth = 1;
-  for (const l of page.lines) {
-    ctx.strokeStyle = l.conf < 80 ? 'rgba(200, 60, 40, 0.9)' : 'rgba(30, 110, 200, 0.7)';
-    ctx.strokeRect(l.bbox[0] * s, l.bbox[1] * s, (l.bbox[2] - l.bbox[0]) * s, (l.bbox[3] - l.bbox[1]) * s);
-  }
-  const text = /** @type {HTMLTextAreaElement} */ (card.querySelector('textarea'));
-  text.value = page.text;
-  const bar = /** @type {HTMLElement} */ (card.querySelector('.bar'));
-  const info = document.createElement('span');
-  info.textContent = `${fa.format(page.lines.length)} خط، ${fa.format(wall)} ثانیه`;
-  bar.append(info,
-    button('رونوشت', () => navigator.clipboard.writeText(page.text)),
-    button('متن (txt)', () => save(`${name}.txt`, page.text, 'text/plain')),
-    button('hOCR', () => save(`${name}.hocr`, page.hocr, 'text/html')));
-  if (page.smallText) {
-    const warn = document.createElement('p');
-    warn.className = 'warn';
-    warn.textContent = 'خط‌های این صفحه خیلی کوچک‌اند و دقت پایین می‌آید؛ اسکن ۳۰۰ dpi بهتر است.';
-    card.append(warn);
+    const all = docs.flatMap((d) => d.pages), done = all.filter((p) => p.status === 'done');
+    const seconds = done.reduce((t, p) => t + (p.seconds ?? 0), 0);
+    status(`${fa.format(done.length)} از ${fa.format(all.length)} صفحه خوانده شد${cancelled ? ' (متوقف شد؛ برای ادامه روی صفحه‌ای خوانده‌نشده بزنید)' : ''}؛ `
+      + `میانگین ${fa.format(done.length ? seconds / done.length : 0)} ثانیه برای هر صفحه. ${readyText}`);
+  } finally {
+    pumping = false;
+    state.busy = false;
+    cancelBtn.hidden = true;
+    barEl.hidden = true;
   }
 }
 
-/** @param {string} label @param {() => void} onclick */
-function button(label, onclick) {
-  const b = document.createElement('button');
-  b.textContent = label;
-  b.onclick = onclick;
-  return b;
+/** @param {Page} p */
+async function read(p) {
+  const all = docs.flatMap((d) => d.pages), done = all.filter((q) => q.status === 'done').length;
+  const where = `صفحه‌ی ${fa.format(done + 1)} از ${fa.format(all.length)}`;
+  barEl.max = all.length;
+  barEl.value = done;
+  setStatus(p, 'reading');
+  status(`${where}: آماده‌سازی تصویر…`);
+  try {
+    const img = await pageImage(p);
+    await previews(p, img);
+    if (current === p) show(p);
+    const t = performance.now();
+    const r = await call({ type: 'page', name: p.name, width: img.width, height: img.height, data: img.data.buffer }, [img.data.buffer],
+      (stage) => status(`${where}: ${stage === 'detect' ? 'پیدا کردن خط‌ها' : 'خواندن خط‌ها'}…`));
+    p.seconds = (performance.now() - t) / 1000;
+    p.result = r.page;
+    setStatus(p, 'done');
+    state.results.push({ name: p.name, text: r.page.text, hocr: r.page.hocr, seconds: p.seconds, detect: r.page.seconds.detect, read: r.page.seconds.read, lines: r.page.records.length });
+    downloads.hidden = false;
+  } catch (e) {
+    p.error = e instanceof Error ? e.message : String(e);
+    setStatus(p, 'error');
+    status(`${p.name}: ${p.error}`, true);
+  }
+  if (current === p) show(p);
 }
 
-/** @param {string} name @param {string} content @param {string} type */
+/** The page as the reader sees it (and, for a PDF, what the searchable PDF needs of it). @param {Page} p @returns {Promise<ImageData>} */
+async function pageImage(p) {
+  const doc = p.doc;
+  if (doc.kind === 'pdf') {
+    const page = await doc.pdf.getPage(p.n);
+    const viewport = page.getViewport({ scale: doc.dpi / 72 });
+    const canvas = new OffscreenCanvas(Math.round(viewport.width), Math.round(viewport.height));
+    const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: /** @type {any} */ (ctx), canvas: /** @type {any} */ (canvas), viewport }).promise;
+    p.view = [...page.view];
+    p.rotate = page.rotate;
+    p.existing = (await page.getTextContent()).items.map((/** @type {any} */ i) => i.str ?? '').join(' ');
+    page.cleanup();
+    p.width = canvas.width;
+    p.height = canvas.height;
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  }
+  const bitmap = await createImageBitmap(doc.file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
+  ctx.fillStyle = '#fff'; // transparent parts read as white paper
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  p.width = canvas.width;
+  p.height = canvas.height;
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+/** A smaller copy of an image as a JPEG object URL. @param {ImageBitmap | ImageData} src @param {number} w @param {number} h @param {number} width */
+async function scaled(src, w, h, width) {
+  const s = Math.min(1, width / w);
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)));
+  const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
+  ctx.imageSmoothingQuality = 'high';
+  const bitmap = src instanceof ImageData ? await createImageBitmap(src) : src;
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  if (bitmap !== src) bitmap.close();
+  return URL.createObjectURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 }));
+}
+
+/** @param {Page} p @param {ImageData} img */
+async function previews(p, img) {
+  const bitmap = await createImageBitmap(img);
+  const preview = await scaled(bitmap, img.width, img.height, PREVIEW_WIDTH);
+  const thumb = await scaled(bitmap, img.width, img.height, THUMB_WIDTH);
+  bitmap.close();
+  if (p.preview) URL.revokeObjectURL(p.preview);
+  if (p.thumb) URL.revokeObjectURL(p.thumb);
+  p.preview = preview;
+  p.thumb = thumb;
+  setThumb(p);
+}
+
+/** A first look at a page not read yet. @param {Page} p @param {number} width */
+async function quickLook(p, width) {
+  if (p.doc.kind === 'pdf') {
+    const page = await p.doc.pdf.getPage(p.n);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: width / base.width });
+    const canvas = new OffscreenCanvas(Math.round(viewport.width), Math.round(viewport.height));
+    const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: /** @type {any} */ (ctx), canvas: /** @type {any} */ (canvas), viewport }).promise;
+    return URL.createObjectURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 }));
+  }
+  const bitmap = await createImageBitmap(p.doc.file);
+  return scaled(bitmap, bitmap.width, bitmap.height, width);
+}
+
+// ---- the page list -----------------------------------------------------------------------------
+
+const lazyThumbs = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    lazyThumbs.unobserve(e.target);
+    const p = /** @type {any} */ (e.target).page;
+    if (!p.thumb) quickLook(p, THUMB_WIDTH).then((url) => { if (!p.thumb) { p.thumb = url; setThumb(p); } }).catch(() => {});
+  }
+}, { root: listEl, rootMargin: '400px' });
+
+/** @param {Doc} doc */
+function listDoc(doc) {
+  if (docs.length > 1 || doc.kind === 'pdf') {
+    const h = document.createElement('h3');
+    h.textContent = doc.name;
+    h.title = doc.name;
+    listEl.append(h);
+  }
+  for (const p of doc.pages) {
+    const b = document.createElement('button');
+    b.className = 'thumb waiting';
+    b.title = p.name;
+    const img = document.createElement('img');
+    img.alt = '';
+    const label = document.createElement('span');
+    label.textContent = doc.kind === 'pdf' ? fa.format(p.n) : doc.stem;
+    b.append(img, label);
+    b.onclick = () => {
+      show(p);
+      if (p.status === 'waiting') { // read it next
+        const k = queue.indexOf(p);
+        if (k > 0) { queue.splice(k, 1); queue.unshift(p); } else if (k < 0) queue.unshift(p);
+        pump();
+      }
+    };
+    /** @type {any} */ (b).page = p;
+    p.el = b;
+    listEl.append(b);
+    lazyThumbs.observe(b);
+  }
+}
+
+/** @param {Page} p */
+function setThumb(p) {
+  if (!p.el || !p.thumb) return;
+  const img = /** @type {HTMLImageElement} */ (p.el.querySelector('img'));
+  img.src = p.thumb;
+  img.onload = () => p.el?.style.setProperty('--ratio', String(img.naturalWidth / img.naturalHeight));
+}
+
+/** @param {Page} p @param {Page['status']} s */
+function setStatus(p, s) {
+  p.status = s;
+  if (p.el) p.el.className = `thumb ${s}${p === current ? ' current' : ''}`;
+  if (s === 'reading' && p.el) p.el.scrollIntoView({ block: 'nearest' });
+}
+
+// ---- one page: image, boxes, text --------------------------------------------------------------
+
+let shown = 0;
+/** @param {Page} p */
+async function show(p) {
+  const token = ++shown;
+  if (current?.el) current.el.classList.remove('current');
+  current = p;
+  p.el?.classList.add('current');
+  $('#page-name').textContent = p.name;
+  if (!p.preview) {
+    sheetImg.removeAttribute('src');
+    const url = await quickLook(p, PREVIEW_WIDTH).catch(() => '');
+    if (token !== shown) { if (url) URL.revokeObjectURL(url); return; }
+    if (!p.preview && url) p.preview = url;
+  }
+  if (p.preview) sheetImg.src = p.preview;
+  boxesEl.replaceChildren();
+  linesEl.replaceChildren();
+  const r = p.result;
+  $('#page-warn').hidden = !r?.smallText;
+  for (const id of ['#copy', '#get-txt', '#get-hocr']) /** @type {HTMLButtonElement} */ ($(id)).disabled = !r;
+  if (!r) {
+    $('#page-info').textContent = '';
+    const msg = document.createElement('p');
+    msg.className = 'empty';
+    msg.textContent = p.status === 'reading' ? 'در حال خواندن…' : p.status === 'error' ? `خطا: ${p.error}` : 'هنوز خوانده نشده؛ بعد از صفحه‌ی در حال خواندن، همین خوانده می‌شود.';
+    linesEl.append(msg);
+    return;
+  }
+  $('#page-info').textContent = `${fa.format(r.records.length)} خط، ${fa.format(p.seconds ?? 0)} ثانیه`;
+  boxesEl.setAttribute('viewBox', `0 0 ${p.width} ${p.height}`);
+  let column = 0;
+  r.records.forEach((/** @type {any} */ rec, /** @type {number} */ i) => {
+    const [x0, y0, x1, y1] = rec.bbox;
+    const rect = document.createElementNS(SVG, 'rect');
+    rect.setAttribute('x', x0); rect.setAttribute('y', y0);
+    rect.setAttribute('width', String(x1 - x0)); rect.setAttribute('height', String(y1 - y0));
+    if (rec.conf < 80) rect.classList.add('bad');
+    const line = document.createElement('p');
+    line.textContent = rec.text;
+    if (rec.conf < 80) { line.classList.add('bad'); line.title = `اطمینان ${fa.format(rec.conf)}٪`; }
+    if (i > 0 && rec.column !== column) line.classList.add('col');
+    column = rec.column;
+    const on = (/** @type {boolean} */ scroll, /** @type {'line' | 'box'} */ from) => {
+      for (const el of [...boxesEl.querySelectorAll('.on'), ...linesEl.querySelectorAll('.on')]) el.classList.remove('on');
+      rect.classList.add('on');
+      line.classList.add('on');
+      if (scroll) (from === 'line' ? rect : line).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    rect.onclick = () => on(true, 'box');
+    line.onclick = () => on(true, 'line');
+    boxesEl.append(rect);
+    linesEl.append(line);
+  });
+}
+
+$('#copy').onclick = () => { if (current?.result) navigator.clipboard.writeText(current.result.text); };
+$('#get-txt').onclick = () => { if (current?.result) save(`${current.name}.txt`, current.result.text, 'text/plain;charset=utf-8'); };
+$('#get-hocr').onclick = () => { if (current?.result) save(`${current.name}.hocr`, current.result.hocr, 'text/html;charset=utf-8'); };
+
+// ---- downloads ---------------------------------------------------------------------------------
+
+/** @param {string} name @param {BlobPart} content @param {string} type */
 function save(name, content, type) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([content], { type: `${type};charset=utf-8` }));
+  a.href = URL.createObjectURL(new Blob([content], { type }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-allBtn.onclick = () => save('parisaocr.txt', state.results.map((r) => r.text).join('\n\f\n'), 'text/plain');
+$('#all').onclick = () => {
+  downloads.open = false;
+  const done = docs.flatMap((d) => d.pages).filter((p) => p.status === 'done');
+  save(docs.length === 1 ? `${docs[0].stem}.txt` : 'parisaocr.txt', done.map((p) => p.result.text).join('\n\f\n'), 'text/plain;charset=utf-8');
+};
+
+/** @type {Promise<import('./ttf.js').Font> | null} */
+let layerFont = null;
+$('#get-pdf').onclick = async () => {
+  downloads.open = false;
+  const btn = /** @type {HTMLButtonElement} */ ($('#get-pdf'));
+  btn.disabled = true;
+  try {
+    const [{ parseTTF }, { imagesToPdf, overlayPdf }] = await Promise.all([import('./ttf.js'), import('./pdfout.js')]);
+    layerFont ??= fetch(new URL('../fonts/Vazirmatn-Regular.ttf', import.meta.url)).then(async (r) => parseTTF(new Uint8Array(await r.arrayBuffer())));
+    const font = await layerFont;
+    const notes = [];
+    for (const doc of docs.filter((d) => d.kind === 'pdf')) {
+      const done = doc.pages.filter((p) => p.status === 'done');
+      if (!done.length) continue;
+      status(`ساختن PDF قابل جستجوی ${doc.name}…`);
+      const pages = new Map(done.map((p) => [p.n, { width: /** @type {number} */ (p.width), height: /** @type {number} */ (p.height), view: /** @type {number[]} */ (p.view), rotate: p.rotate ?? 0, lines: p.result.records, existing: p.existing }]));
+      const r = await overlayPdf(font, /** @type {Uint8Array} */ (doc.bytes), pages);
+      save(`${doc.stem}.ocr.pdf`, r.pdf, 'application/pdf');
+      const skipped = done.length - r.layered.length;
+      notes.push(`${doc.name}: لایه‌ی متن روی ${fa.format(r.layered.length)} صفحه`
+        + (skipped ? `؛ ${fa.format(skipped)} صفحه از پیش متن داشت و دست نخورد` : '')
+        + (r.replaced.length ? `؛ متن نادرست ${fa.format(r.replaced.length)} صفحه جایگزین شد` : '')
+        + (r.stamps.size ? `؛ مهر متنی ${[...r.stamps.keys()].map((s) => `«${s}»`).join('، ')} برداشته شد` : ''));
+    }
+    const images = docs.filter((d) => d.kind === 'image').flatMap((d) => d.pages).filter((p) => p.status === 'done');
+    if (images.length) {
+      status('ساختن PDF قابل جستجو از تصویرها…');
+      const items = [];
+      for (const p of images) items.push({ ...(await imageForPdf(p.doc.file)), width: /** @type {number} */ (p.width), height: /** @type {number} */ (p.height), lines: p.result.records });
+      save(`${images.length === 1 ? images[0].doc.stem : 'parisaocr'}.pdf`, await imagesToPdf(font, items), 'application/pdf');
+      notes.push(`${fa.format(images.length)} تصویر در یک PDF`);
+    }
+    status(notes.join('. ') || 'هنوز صفحه‌ای خوانده نشده.');
+  } catch (e) {
+    status(`PDF ساخته نشد: ${e instanceof Error ? e.message : e}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+/**
+ * An image file as the PDF embeds it: JPEG and PNG as they are (with the resolution their header
+ * gives), anything else as PNG.
+ * @param {File} file @returns {Promise<{ image: Uint8Array, kind: 'jpg' | 'png', dpi?: number[] }>}
+ */
+async function imageForPdf(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return { image: bytes, kind: 'jpg', dpi: jpegDpi(bytes) };
+  if (bytes[0] === 0x89 && bytes[1] === 0x50) return { image: bytes, kind: 'png', dpi: pngDpi(bytes) };
+  const bitmap = await createImageBitmap(file);
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return { image: new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer()), kind: 'png' };
+}
+
+/** JFIF density. @param {Uint8Array} b */
+function jpegDpi(b) {
+  for (let i = 2; i + 4 < b.length && b[i] === 0xff;) {
+    const marker = b[i + 1], len = (b[i + 2] << 8) | b[i + 3];
+    if (marker === 0xe0 && String.fromCharCode(...b.subarray(i + 4, i + 9)) === 'JFIF\0') {
+      const unit = b[i + 11], x = (b[i + 12] << 8) | b[i + 13], y = (b[i + 14] << 8) | b[i + 15];
+      if (unit === 1) return [x, y];
+      if (unit === 2) return [x * 2.54, y * 2.54];
+      return undefined;
+    }
+    if (marker === 0xda) break;
+    i += 2 + len;
+  }
+  return undefined;
+}
+
+/** pHYs, in dots per inch. @param {Uint8Array} b */
+function pngDpi(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (let i = 8; i + 8 < b.length;) {
+    const len = v.getUint32(i), type = String.fromCharCode(...b.subarray(i + 4, i + 8));
+    if (type === 'pHYs' && b[i + 16] === 1) return [v.getUint32(i + 8) * 0.0254, v.getUint32(i + 12) * 0.0254];
+    if (type === 'IDAT') break;
+    i += 12 + len;
+  }
+  return undefined;
+}

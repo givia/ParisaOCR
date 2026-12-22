@@ -3,6 +3,7 @@
 // Messages in:  { id, type: 'load', threads, gpu: 'auto' | 'on' | 'off' }
 //               { id, type: 'page', name, width, height, data: ArrayBuffer (RGBA) }
 // Messages out: { id, type: 'progress', stage }
+//               page: { text, hocr, records (output.jsonl's), smallText, seconds }
 //               { id, threads, gpu, seconds }  /  { id, page }  /  { id, error }
 //
 // With a WebGPU adapter that is a real GPU, both models run on it: the line detector as is and the
@@ -11,7 +12,7 @@
 // both run on the CPU (WASM, int8 recognizer), and the larger WebGPU runtime is never downloaded.
 
 import { Detector } from './detector.js';
-import { hocr, pageText, readPage } from './pipeline.js';
+import { hocr, pageText, readPage, records } from './pipeline.js';
 import { Reader } from './reader.js';
 
 /** @type {Detector | null} */
@@ -94,7 +95,7 @@ async function page(msg) {
     page: {
       text: pageText(p.columns),
       hocr: hocr(msg.name, msg.name, p.width, p.height, p.columns, engine),
-      lines: p.columns.flat().map((l) => ({ bbox: l.bbox, conf: l.conf })),
+      records: records(msg.name, p.columns),
       smallText: p.smallText,
       seconds: p.seconds,
     },

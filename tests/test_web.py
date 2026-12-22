@@ -1,5 +1,6 @@
 """The web page's JavaScript against the Python package: bidi, normalization and resizing must agree
-exactly, the reader line by line, the whole page within a word or two. Needs Node; skipped without it."""
+exactly, the reader line by line, the whole page within a word or two, and the searchable PDFs must
+give the same text. Needs Node; skipped without it."""
 import collections
 import importlib.util
 import json
@@ -105,3 +106,54 @@ def test_page_reads_as_python(tmp_path, ocr):
     assert len(js.splitlines()) == len(python.splitlines())
     p, j = collections.Counter(python.split()), collections.Counter(js.split())
     assert sum((p & j).values()) / sum(p.values()) > 0.98
+
+
+def pdf_text(path):
+    return subprocess.run(["pdftotext", "-raw", str(path), "-"], capture_output=True, text=True, check=True).stdout
+
+
+LINES = [{"bbox": [100, 100, 900, 160], "text": "این یک آزمون است: ۱۲ کتاب و نیم‌فاصله."},
+         {"bbox": [100, 200, 700, 250], "text": "Persian OCR (test) سال ۱۳۹۸"},
+         {"bbox": [300, 300, 900, 350], "text": "«کتاب» را بخوانم!"}]
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="needs pdftotext")
+def test_searchable_pdf_from_an_image(tmp_path):
+    from parisaocr import pdfout
+    image = tmp_path / "page.png"
+    Image.new("L", (1000, 1400), 255).save(image, dpi=(200, 200))
+    pdfout.images_to_pdf([(image, LINES)], tmp_path / "python.pdf")
+    run(tmp_path, {"imagesPdf": {"out": str(tmp_path / "js.pdf"), "images": [
+        {"file": str(image), "kind": "png", "width": 1000, "height": 1400, "dpi": [200, 200], "lines": LINES}]}})
+    assert pdf_text(tmp_path / "js.pdf") == pdf_text(tmp_path / "python.pdf")
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="needs pdftotext")
+def test_searchable_pdf_over_a_scan_removes_stamps(tmp_path):
+    """A scanned PDF of four pages, each a page-sized image with a site's name drawn over it, one of
+    them turned: our layer on pages 1, 2 and 4, the stamp gone from every page, as in Python."""
+    pikepdf = pytest.importorskip("pikepdf")
+    from reportlab.pdfgen.canvas import Canvas
+    from parisaocr import pdfout
+    scan = tmp_path / "scan.png"
+    Image.new("L", (700, 1000), 230).save(scan)
+    src = tmp_path / "src.pdf"
+    c = Canvas(str(src), pageCompression=1)
+    for k in range(4):
+        c.setPageSize((350, 500))
+        c.drawImage(str(scan), 0, 0, 350, 500)
+        c.setFont("Helvetica", 9)
+        c.drawString(20, 20, "StampSite.example")
+        c.showPage()
+    c.save()
+    with pikepdf.open(src, allow_overwriting_input=True) as pdf:
+        pdf.pages[1].obj["/Rotate"] = 90
+        pdf.save(src)
+    pages = {1: (700, 1000, LINES), 2: (1000, 700, LINES), 4: (700, 1000, LINES)}
+    layered, replaced, stamps = pdfout.overlay_pdf(src, pages, tmp_path / "python.pdf")
+    js = run(tmp_path, {"overlay": {"src": str(src), "out": str(tmp_path / "js.pdf"), "pages": [
+        {"n": n, "width": w, "height": h, "view": [0, 0, 350, 500], "rotate": 90 if n == 2 else 0, "lines": lines, "existing": ""}
+        for n, (w, h, lines) in pages.items()]}})["overlay"]
+    assert js["layered"] == layered and js["replaced"] == replaced and js["stamps"] == stamps == {"StampSite.example": 4}
+    assert "StampSite" not in pdf_text(tmp_path / "js.pdf")
+    assert pdf_text(tmp_path / "js.pdf") == pdf_text(tmp_path / "python.pdf")

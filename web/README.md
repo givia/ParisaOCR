@@ -1,9 +1,11 @@
 # ParisaOCR web
 
-ParisaOCR's line reader in the browser: images or PDFs in, text and hOCR out. Nothing is sent
+ParisaOCR's line reader in the browser: images or PDFs in, text, hOCR and a searchable PDF out.
+The pages are listed as soon as a file is added and read one after another; any page can be looked
+at meanwhile, its lines boxed on the image beside its text (a page not read yet is read next). Nothing is sent
 anywhere; the models run on the user's machine with [ONNX Runtime Web](https://onnxruntime.ai/)
 (on the graphics card with WebGPU when the browser offers it, otherwise WebAssembly on the CPU).
-Only OCR: no EPUB, no searchable PDF.
+No EPUB yet.
 
 ```sh
 uv run --with onnx python web/tools/build.py   # puts the models in web/models (after any model change)
@@ -23,6 +25,16 @@ The same pipeline as `parisaocr ocr` with the bundled model, ported to JavaScrip
 | fa_text.canonical                          | fa-text.js     |
 | order.py, output.py (text, hOCR)          | pipeline.js    |
 | Pillow resize (Lanczos, bilinear)         | imaging.js (bit-exact) |
+| pdfout.py (searchable PDF: reportlab, pikepdf) | pdfout.js, ttf.js (on pdf-lib) |
+| pages.py text stamps (`page_text`, `pdf_text_stamps`, `strip_text`) | pdfcontent.js |
+
+The searchable PDF is made as in Python: an invisible text layer, one run a line in display order,
+each character one glyph of Vazirmatn by its cmap (not shaped), stretched to the line's width; over
+the original PDF's pages (pages that already carry real text are left alone, a layer of glyph codes
+is replaced, a download site's name stamped on every page is removed), or a new PDF of the images.
+pdf-lib reads files by the order of their objects, not by their cross-reference table, and some
+stamped downloads keep stale copies of their pages in object streams; pdfload.js reads the objects
+the table places elsewhere again, so the pages are the ones a PDF reader shows.
 
 The models load in a worker (worker.js). With a WebGPU adapter that is a real GPU (not a software
 fallback) both run on it, the recognizer as `parisaocr-fa-0.2.gpu.onnx`: the bundled 8-bit model

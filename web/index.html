@@ -8,28 +8,50 @@
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
-<header>
+<header id="top">
   <h1>ParisaOCR <span>وب</span></h1>
-  <p>متن کتاب‌ها و صفحه‌های چاپی فارسی را در خود مرورگر بخوانید. فایل‌ها از دستگاه شما بیرون نمی‌روند: مدل‌ها همین‌جا اجرا می‌شوند.</p>
-</header>
-<main>
-  <label id="drop">
+  <label class="button primary" id="add">
     <input id="files" type="file" accept="image/*,application/pdf,.pdf" multiple>
-    <strong>تصویر یا PDF را این‌جا رها کنید</strong>
-    <span>یا برای انتخاب کلیک کنید. PNG، JPEG، WebP یا PDF.</span>
+    افزودن تصویر یا PDF
   </label>
   <details id="pdf">
-    <summary>تنظیمات PDF</summary>
-    <label>از صفحه <input id="first" type="number" min="1" placeholder="۱"></label>
-    <label>تا صفحه <input id="last" type="number" min="1" placeholder="آخر"></label>
-    <label>وضوح <select id="dpi"><option value="300" selected>۳۰۰ dpi</option><option value="200">۲۰۰ dpi (سریع‌تر)</option></select></label>
+    <summary>تنظیمات</summary>
+    <div class="menu">
+      <p>برای PDFهایی که از این به بعد افزوده می‌شوند:</p>
+      <label>از صفحه <input id="first" type="number" min="1" placeholder="۱"></label>
+      <label>تا صفحه <input id="last" type="number" min="1" placeholder="آخر"></label>
+      <label>وضوح <select id="dpi"><option value="300" selected>۳۰۰ dpi</option><option value="200">۲۰۰ dpi (سریع‌تر)</option></select></label>
+    </div>
   </details>
-  <div class="controls">
-    <p id="status" role="status" aria-live="polite"></p>
-    <button id="cancel" hidden>توقف</button>
-    <button id="all" hidden>دریافت متن همه‌ی صفحه‌ها</button>
-  </div>
-  <section id="pages"></section>
+  <div id="progress"><p id="status" role="status" aria-live="polite"></p><progress id="bar" max="1" value="0" hidden></progress></div>
+  <button id="cancel" hidden>توقف</button>
+  <details id="downloads" hidden>
+    <summary class="button">دریافت</summary>
+    <div class="menu">
+      <button id="get-pdf">PDF قابل جستجو</button>
+      <button id="all">متن همه‌ی صفحه‌ها (txt)</button>
+    </div>
+  </details>
+</header>
+<main id="work">
+  <label id="drop">
+    <strong>تصویر یا PDF را این‌جا رها کنید</strong>
+    <span>یا برای انتخاب کلیک کنید. PNG، JPEG، WebP یا PDF. فایل‌ها از دستگاه شما بیرون نمی‌روند: مدل‌ها همین‌جا، در مرورگر، اجرا می‌شوند.</span>
+  </label>
+  <nav id="pages" aria-label="صفحه‌ها" hidden></nav>
+  <section id="view" hidden>
+    <div id="sheet"><img id="sheet-img" alt=""><svg id="sheet-boxes" preserveAspectRatio="none"></svg></div>
+  </section>
+  <section id="text" hidden>
+    <div class="bar"><h2 id="page-name"></h2><span id="page-info"></span></div>
+    <div id="lines" dir="rtl"></div>
+    <p id="page-warn" class="warn" hidden>خط‌های این صفحه خیلی کوچک‌اند و دقت پایین می‌آید؛ اسکن ۳۰۰ dpi بهتر است.</p>
+    <div class="bar actions">
+      <button id="copy">رونوشت</button>
+      <button id="get-txt">متن (txt)</button>
+      <button id="get-hocr">hOCR</button>
+    </div>
+  </section>
 </main>
 <footer>
   <p><a href="https://github.com/givia/ParisaOCR">ParisaOCR</a>: مدل خواندن parisaocr-fa-0.2 و آشکارساز خط PP-OCRv6، روی onnxruntime-web. نرم‌افزار آزاد (Apache-2.0).</p>

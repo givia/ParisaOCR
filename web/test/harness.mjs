@@ -3,11 +3,13 @@
 //     node web/test/harness.mjs JOB.json   ->  JSON results on stdout
 //
 // JOB: { bidi: [text...], canonical: [text...], resize: [{ file, width, height, channels, outWidth,
-// outHeight, filter }], lines: [{ file, width, height }], pages: [{ file, width, height }] }; files
-// hold raw pixels (grey for lines, RGBA for pages). The models run on one thread: Node has no
+// outHeight, filter }], lines: [{ file, width, height }], pages: [{ file, width, height }],
+// imagesPdf: { images: [{ file, kind, width, height, dpi, lines }], out }, overlay: { src, out,
+// pages: [{ n, width, height, view, rotate, lines, existing }] } }; files hold raw pixels (grey for
+// lines, RGBA for pages); the PDF jobs write OUT. The models run on one thread: Node has no
 // browser-style workers for onnxruntime-web's threads.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { toDisplay, toLogical } from '../js/bidi.js';
 import { canonical } from '../js/fa-text.js';
@@ -49,6 +51,21 @@ if (job.lines?.length || job.pages?.length) {
       const page = await readPage({ width: p.width, height: p.height, data: new Uint8ClampedArray(readFileSync(p.file)) }, detector, reader);
       /** @type {any[]} */ (out.pages).push(pageText(page.columns));
     }
+  }
+}
+if (job.imagesPdf || job.overlay) {
+  const { parseTTF } = await import('../js/ttf.js');
+  const { imagesToPdf, overlayPdf } = await import('../js/pdfout.js');
+  const font = parseTTF(new Uint8Array(readFileSync(`${web}fonts/Vazirmatn-Regular.ttf`)));
+  if (job.imagesPdf) {
+    const items = job.imagesPdf.images.map((/** @type {any} */ i) => ({ ...i, image: new Uint8Array(readFileSync(i.file)) }));
+    writeFileSync(job.imagesPdf.out, await imagesToPdf(font, items));
+  }
+  if (job.overlay) {
+    const pages = new Map(job.overlay.pages.map((/** @type {any} */ p) => [p.n, p]));
+    const r = await overlayPdf(font, new Uint8Array(readFileSync(job.overlay.src)), pages);
+    writeFileSync(job.overlay.out, r.pdf);
+    out.overlay = { layered: r.layered, replaced: r.replaced, stamps: Object.fromEntries(r.stamps) };
   }
 }
 process.stdout.write(JSON.stringify(out));

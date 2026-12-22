@@ -183,6 +183,17 @@ export function pageText(columns) {
 const esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#x27;');
 
 /**
+ * The page's lines as `parisaocr ocr --format jsonl` writes them (output.jsonl), one record a line.
+ * @param {string} pageId @param {Line[][]} columns
+ */
+export function records(pageId, columns) {
+  return columns.flatMap((col, c) => col.map((l) => ({
+    page: pageId, column: c, bbox: [...l.bbox], text: l.text, conf: l.conf,
+    words: l.words.map((w) => ({ text: w.text, bbox: [...w.bbox], conf: Math.round(w.conf * 10) / 10 })),
+  })));
+}
+
+/**
  * hOCR in Tesseract's layout, as output.hocr.
  * @param {string} pageId @param {string} imageName @param {number} width @param {number} height @param {Line[][]} columns @param {string} engine
  */

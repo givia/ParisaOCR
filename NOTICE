@@ -42,6 +42,13 @@ The web page in web/ (not part of the Python package) also includes:
   and Liberation, web/vendor/pdfjs/standard_fonts/LICENSE_*) and image decoders
   (JBIG2, OpenJPEG, QCMS, web/vendor/pdfjs/wasm/LICENSE_*) under their own licenses.
 
+- web/vendor/pdf-lib: pdf-lib 1.17.1 (https://github.com/Hopding/pdf-lib), Copyright
+  Andrew Dillon, licensed under the MIT License (web/vendor/pdf-lib/LICENSE.md); its
+  bundle includes pako (MIT) and tslib (0BSD).
+
+- web/fonts/Vazirmatn-Regular.ttf: a copy of the bundled Vazirmatn font (SIL Open Font
+  License 1.1, web/fonts/OFL-Vazirmatn.txt), for the searchable PDF's text layer.
+
 - web/js/bidi.js: a JavaScript port of parisaocr/_bidi (Kraken, Apache License,
   Version 2.0, see above); web/js/bidi-data.js is generated from its Unicode
   Character Database tables (Unicode License v3).
