@@ -14,6 +14,10 @@
     <input id="files" type="file" accept="image/*,application/pdf,.pdf" multiple>
     افزودن تصویر یا PDF
   </label>
+  <div id="mode" role="group" aria-label="حالت">
+    <button data-mode="text" class="on">متن</button>
+    <button data-mode="book" title="ساختن EPUB و اصلاح ساختار کتاب">کتاب (EPUB)</button>
+  </div>
   <details id="pdf">
     <summary>تنظیمات</summary>
     <div class="menu">
@@ -30,17 +34,34 @@
     <div class="menu">
       <button id="get-pdf">PDF قابل جستجو</button>
       <button id="all">متن همه‌ی صفحه‌ها (txt)</button>
+      <button id="get-epub" class="book-only">EPUB</button>
+      <button id="save-corrections" class="book-only">ذخیره‌ی اصلاحات (JSON)</button>
+      <label class="button book-only"><input id="load-corrections" type="file" accept=".json,application/json">بارگذاری اصلاحات</label>
     </div>
   </details>
 </header>
+<div id="issues" hidden>
+  <span id="issue-counts"></span>
+  <button id="issue-prev" title="مورد قبلی">‹</button>
+  <button id="issue-next" title="مورد بعدی (کلید n)">مورد بعدی ›</button>
+  <span id="issue-now"></span>
+  <button id="issue-ok" hidden title="این مورد درست است؛ دیگر نشان داده نشود">درست است</button>
+  <span class="spacer"></span>
+  <span id="book-state" hidden></span>
+  <span id="book-built" class="muted"></span>
+  <button id="book-bare" title="صفحه بی علامت‌ها (کلید m)">بی علامت</button>
+  <button id="book-undo" disabled title="Ctrl+Z">واگرد</button>
+</div>
 <main id="work">
   <label id="drop">
     <strong>تصویر یا PDF را این‌جا رها کنید</strong>
     <span>یا برای انتخاب کلیک کنید. PNG، JPEG، WebP یا PDF. فایل‌ها از دستگاه شما بیرون نمی‌روند: مدل‌ها همین‌جا، در مرورگر، اجرا می‌شوند.</span>
   </label>
+  <section id="recent" hidden></section>
   <nav id="pages" aria-label="صفحه‌ها" hidden></nav>
   <section id="view" hidden>
-    <div id="sheet"><img id="sheet-img" alt=""><svg id="sheet-boxes" preserveAspectRatio="none"></svg></div>
+    <div id="sheet"><img id="sheet-img" alt=""><svg id="sheet-boxes" preserveAspectRatio="none"></svg><svg id="book-layer" preserveAspectRatio="none"></svg></div>
+    <div id="hint" hidden></div>
   </section>
   <section id="text" hidden>
     <div class="bar"><h2 id="page-name"></h2><span id="page-info"></span></div>
@@ -50,6 +71,17 @@
       <button id="copy">رونوشت</button>
       <button id="get-txt">متن (txt)</button>
       <button id="get-hocr">hOCR</button>
+    </div>
+  </section>
+  <section id="book-side" hidden>
+    <div class="bar"><span id="book-page"></span><button id="book-pic" title="دور بخشی از صفحه کادر بکشید تا تصویر شود (g)">کادر تصویر</button><button id="book-cut" title="روی تصویر، جایی را بزنید که پانویس‌ها از آن شروع می‌شوند">مرز پانویس‌ها</button><button id="book-revert" title="همه‌ی تغییرهای این صفحه برگردد">بازگرداندن صفحه</button></div>
+    <div id="pop" hidden></div>
+    <div id="book-tabs" class="bar"><button data-tab="preview" class="on">در EPUB</button><button data-tab="notes">پانویس‌ها</button><button data-tab="toc">فهرست</button></div>
+    <div id="book-preview-pane"><iframe id="book-preview" title="این صفحه در EPUB" hidden></iframe><p id="book-preview-none" class="muted">این صفحه در متن EPUB نیامده (فهرست، صفحه‌ی سفید، یا کنار گذاشته شده)، یا کتاب هنوز ساخته نشده.</p></div>
+    <div id="book-notes" hidden></div>
+    <div id="book-toc" hidden></div>
+    <div class="legend bar">
+      <span class="r-body">متن</span><span class="r-heading">عنوان</span><span class="r-note">پانویس</span><span class="r-verse">شعر</span><span class="r-quote">نقل‌قول</span><span class="r-caption">زیرنویس</span><span class="r-header">سرصفحه/شماره</span><span class="r-noise">حذف</span>
     </div>
   </section>
 </main>

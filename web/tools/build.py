@@ -1,6 +1,7 @@
 """Put the page's models in place: web/models/ gets the bundled recognizer and line detector, a float
-copy of the recognizer for WebGPU, and recognizer.json the recognizer's alphabet and configuration
-(onnxruntime-web cannot read an ONNX file's metadata). Run after changing a model:
+copy of the recognizer for WebGPU, recognizer.json the recognizer's alphabet and configuration
+(onnxruntime-web cannot read an ONNX file's metadata), and roles.json + roles.bin the EPUB converter's
+line-role models (parisaocr/models/roles/*.npz, read by web/js/ebook/roles.js). Run after changing a model:
 
     uv run --with onnx python web/tools/build.py
 """
@@ -65,6 +66,40 @@ def dequantize(src, dst):
     onnx.save(m, dst)
 
 
+ROLE_MODELS = ["role", "note", "heading", "start", "level"]  # roles.MODELS
+
+
+def roles(src, out):
+    """The line-role tree ensembles (roles.Forest's .npz files) for the browser: roles.json the models'
+    names, classes, baselines and metadata, and where each one's nodes lie in roles.bin. Per model, for
+    its trees x nodes (row-major, as in the .npz): float64 the threshold of a split node or the value of
+    a leaf, then four uint8 arrays: the feature of a split node (255 for a leaf), left, right, and
+    whether a missing value goes left. Each model's part starts at a multiple of 8 bytes."""
+    info, parts, at = {}, [], 0
+    for name in ROLE_MODELS:
+        path = src / f"{name}.npz"
+        if not path.exists():
+            continue
+        d = np.load(path, allow_pickle=False)
+        leaf, feature, left, right = d["leaf"], d["feature"], d["left"], d["right"]
+        n_trees, n_nodes = leaf.shape
+        if n_nodes > 255 or len(d["names"]) >= 255:
+            raise ValueError(f"{path}: too many nodes or features for roles.bin's uint8 indices")
+        num = np.where(leaf, d["value"], d["threshold"]).astype("<f8")
+        cols = [np.where(leaf, 255, feature), np.where(leaf, 0, left), np.where(leaf, 0, right), d["missing_left"]]
+        data = num.tobytes() + b"".join(c.astype(np.uint8).tobytes() for c in cols)
+        data += b"\0" * (-len(data) % 8)
+        info[name] = {"names": [str(n) for n in d["names"]], "classes": d["classes"].tolist(),
+                      "labels": [str(s) for s in d["labels"]] if "labels" in d else None,
+                      "baseline": d["baseline"].astype(np.float64).ravel().tolist(), "k": int(d["k"]),
+                      "meta": {key: str(d[key]) for key in ("version", "trained", "books", "labeller") if key in d},
+                      "trees": int(n_trees), "nodes": int(n_nodes), "offset": at}
+        parts.append(data)
+        at += len(data)
+    (out / "roles.bin").write_bytes(b"".join(parts))
+    (out / "roles.json").write_text(json.dumps(info), encoding="utf-8")
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     for name in (RECOGNIZER, DETECTOR):
@@ -74,6 +109,7 @@ def main():
     info = {"model": RECOGNIZER, "gpuModel": GPU_RECOGNIZER, "detector": DETECTOR,
             "alphabet": json.loads(meta["alphabet"]), "config": json.loads(meta["config"])}
     (OUT / "recognizer.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+    roles(MODELS / "roles", OUT)
     return OUT
 
 

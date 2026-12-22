@@ -44,7 +44,7 @@ export async function readPage(rgba, detector, reader, progress = () => {}) {
   const t2 = performance.now();
   const heights = det.map((l) => (l.bbox[3] - l.bbox[1]) / scale).sort((a, b) => a - b);
   const smallText = heights.length > 0 && heights[Math.floor(heights.length / 2)] < SMALL_TEXT_PX;
-  return { width: rgba.width, height: rgba.height, columns: order(lines), smallText, seconds: { detect: (t1 - t0) / 1000, read: (t2 - t1) / 1000 } };
+  return { width: rgba.width, height: rgba.height, gray, columns: order(lines), smallText, seconds: { detect: (t1 - t0) / 1000, read: (t2 - t1) / 1000 } };
 }
 
 /** The image the detector sees and the factor it was scaled by (LineDetector.prepare). @param {Img} rgb RGB, or L for a grey page @returns {[Img, number]} */

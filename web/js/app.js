@@ -1,6 +1,10 @@
 // The page: files in (images or PDFs), their pages listed at once and read one after another by the
 // worker; any page can be looked at while the others are read (a page not read yet is read next).
-// Out: text, hOCR and a searchable PDF. Nothing leaves the browser.
+// Out: text, hOCR, a searchable PDF, and in "book" mode an EPUB the reader corrects (book.js).
+// Nothing leaves the browser.
+
+import * as book from './book.js';
+import * as store from './store.js';
 
 const $ = (/** @type {string} */ sel) => /** @type {HTMLElement} */ (document.querySelector(sel));
 const statusEl = $('#status'), barEl = /** @type {HTMLProgressElement} */ ($('#bar'));
@@ -23,8 +27,8 @@ const GPU = params.get('gpu') === 'off' ? 'off' : params.get('gpu') === 'on' ? '
 const PREVIEW_WIDTH = 1400, THUMB_WIDTH = 160;
 
 /**
- * @typedef {{ name: string, stem: string, kind: 'pdf' | 'image', file: File, pdf?: any, bytes?: Uint8Array, dpi: number, pages: Page[], heading?: HTMLElement }} Doc
- * @typedef {{ doc: Doc, n: number, name: string, status: 'waiting' | 'reading' | 'done' | 'error',
+ * @typedef {{ name: string, stem: string, kind: 'pdf' | 'image', file: File, key: string, pdf?: any, bytes?: Uint8Array, dpi: number, pages: Page[], heading?: HTMLElement }} Doc
+ * @typedef {{ doc: Doc, n: number, index: number, name: string, status: 'waiting' | 'reading' | 'done' | 'error',
  *   width?: number, height?: number, view?: number[], rotate?: number, existing?: string,
  *   thumb?: string, preview?: string, result?: any, seconds?: number, error?: string, el?: HTMLButtonElement }} Page
  */
@@ -82,9 +86,24 @@ const loading = (async () => {
   if (!state.busy) status(`آماده است. ${readyText}`);
 })().catch((e) => status(`مدل‌ها بارگذاری نشدند: ${e.message}`, true));
 
+book.init({ docs, current: () => current, show: (p) => { show(p); if (p.status === 'waiting') readNext(p); }, pageImage, ocr: call, status });
+
 // ---- files in --------------------------------------------------------------------------------
 
 input.onchange = () => { if (input.files?.length) addFiles([...input.files]); input.value = ''; };
+// where the browser can, files are opened through handles, kept to reopen the book later in one click
+const picker = /** @type {any} */ (window).showOpenFilePicker;
+if (picker) {
+  $('#add').addEventListener('click', (e) => { e.preventDefault(); pickFiles(); });
+}
+async function pickFiles() {
+  try {
+    const handles = await picker({ multiple: true, types: [{ description: 'PDF یا تصویر', accept: { 'application/pdf': ['.pdf'], 'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.tif', '.tiff', '.bmp'] } }] });
+    await addFiles(await Promise.all(handles.map((/** @type {any} */ h) => h.getFile())), handles);
+  } catch (e) {
+    if (/** @type {any} */ (e)?.name !== 'AbortError') status(`فایل باز نشد: ${e instanceof Error ? e.message : e}`, true);
+  }
+}
 drop.onclick = () => input.click();
 for (const el of [work, drop]) {
   el.addEventListener('dragover', (e) => { e.preventDefault(); work.classList.add('over'); });
@@ -92,7 +111,12 @@ for (const el of [work, drop]) {
   el.addEventListener('drop', (e) => {
     e.preventDefault();
     work.classList.remove('over');
-    if (e.dataTransfer?.files.length) addFiles([...e.dataTransfer.files]);
+    const items = [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === 'file');
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (!files.length) return;
+    const get = /** @type {any} */ (items[0])?.getAsFileSystemHandle;
+    if (get) Promise.all(items.map((i) => /** @type {any} */ (i).getAsFileSystemHandle())).then((hs) => addFiles(files, hs), () => addFiles(files));
+    else addFiles(files);
   });
 }
 
@@ -106,30 +130,81 @@ function pdfjs() {
   return pdfjsLib;
 }
 
-/** @param {File[]} files */
-async function addFiles(files) {
-  for (const file of files) {
+/** @param {File} f */
+const isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+
+/** Close what is open (its work stays kept in the browser), for another book. */
+async function closeAll() {
+  cancelled = true;
+  queue.length = 0;
+  while (pumping) await new Promise((r) => setTimeout(r, 50)); // the page being read finishes first
+  docs.length = 0;
+  state.results.length = 0;
+  current = null;
+  listEl.replaceChildren();
+  downloads.hidden = true;
+  book.reset();
+}
+
+/** @param {File[]} files @param {any[]} [handles] the files' handles, where the browser gives them */
+async function addFiles(files, handles = []) {
+  // a PDF is a book of its own: it opens alone (pictures of pages, added to pictures, join them)
+  if (docs.length && (files.some(isPdf) || docs.some((d) => d.kind === 'pdf'))) await closeAll();
+  const pdfs = files.filter(isPdf);
+  if (pdfs.length > 1 || (pdfs.length && files.length > 1)) {
+    status(`یک کتاب در هر بار: فقط «${pdfs[0].name}» باز شد.`, true);
+    handles = [handles[files.indexOf(pdfs[0])]];
+    files = [pdfs[0]];
+  }
+  for (const [i, file] of files.entries()) {
     try {
       const doc = await openDoc(file);
       if (!doc.pages.length) continue;
+      if (handles[i]) store.keepHandle(doc.key, handles[i], file).catch(() => {});
+      // pages read before (another visit): back at once, not read again
+      const kept = await store.pagesOf(doc.key).catch(() => new Map());
+      for (const p of doc.pages) {
+        const v = kept.get(p.n);
+        if (!v) continue;
+        Object.assign(p, { result: v.result, width: v.width, height: v.height, view: v.view, rotate: v.rotate, existing: v.existing, seconds: v.seconds, status: 'done' });
+      }
+      // the page's number in the book: a PDF's own page number, then on after the pages before
+      const before = docs.flatMap((d) => d.pages).reduce((m, p) => Math.max(m, p.index), 0);
+      for (const p of doc.pages) p.index = docs.length ? before + (doc.kind === 'pdf' ? p.n - doc.pages[0].n + 1 : 1) : p.n;
       docs.push(doc);
       listDoc(doc);
-      queue.push(...doc.pages);
+      for (const p of doc.pages) {
+        if (p.status === 'done') {
+          setStatus(p, 'done');
+          state.results.push({ name: p.name, text: p.result.text, hocr: p.result.hocr, seconds: p.seconds, kept: true, lines: p.result.records.length });
+          book.addPage(p);
+          downloads.hidden = false;
+        } else queue.push(p);
+      }
+      const back = doc.pages.filter((p) => p.status === 'done').length;
+      if (back) status(`${file.name}: ${fa.format(back)} صفحه از پیش خوانده شده بود و از حافظه‌ی مرورگر برگشت.`);
     } catch (e) {
       status(`${file.name}: باز نشد (${e instanceof Error ? e.message : e})`, true);
     }
   }
   if (!docs.length) return;
   drop.hidden = true;
-  listEl.hidden = viewEl.hidden = textEl.hidden = false;
-  if (!current) show(docs[0].pages[0]);
+  $('#recent').hidden = true;
+  listEl.hidden = viewEl.hidden = false;
+  book.setMode(document.body.classList.contains('book'));
+  if (!current) {
+    // where the person was the last time this file was open, else its first page
+    const back = docs.map((d) => d.pages.find((p) => String(p.n) === lastPage(d))).find(Boolean);
+    show(back ?? docs[0].pages[0]);
+    if (back) requestAnimationFrame(() => back.el?.scrollIntoView({ block: 'center' }));
+  }
   pump();
 }
 
 /** @param {File} file @returns {Promise<Doc>} */
 async function openDoc(file) {
   const stem = file.name.replace(/\.[^.]+$/, '');
-  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+  if (isPdf(file)) {
     const lib = await pdfjs();
     const bytes = new Uint8Array(await file.arrayBuffer());
     const vendor = new URL('../vendor/pdfjs/', import.meta.url).href;
@@ -144,15 +219,59 @@ async function openDoc(file) {
     }).promise;
     const first = Math.max(1, Number(firstIn.value) || 1), last = Math.min(pdf.numPages, Number(lastIn.value) || pdf.numPages);
     /** @type {Doc} */
-    const doc = { name: file.name, stem, kind: 'pdf', file, pdf, bytes, dpi: Number(dpiIn.value) || 300, pages: [] };
-    for (let n = first; n <= last; n++) doc.pages.push({ doc, n, name: `${stem}-${String(n).padStart(3, '0')}`, status: 'waiting' });
+    const dpi = Number(dpiIn.value) || 300;
+    const doc = { name: file.name, stem, kind: 'pdf', file, key: store.docKey(file, dpi), pdf, bytes, dpi, pages: [] };
+    for (let n = first; n <= last; n++) doc.pages.push({ doc, n, index: n, name: `${stem}-${String(n).padStart(3, '0')}`, status: 'waiting' });
     return doc;
   }
   /** @type {Doc} */
-  const doc = { name: file.name, stem, kind: 'image', file, dpi: 0, pages: [] };
-  doc.pages.push({ doc, n: 1, name: stem, status: 'waiting' });
+  const doc = { name: file.name, stem, kind: 'image', file, key: store.docKey(file, 0), dpi: 0, pages: [] };
+  doc.pages.push({ doc, n: 1, index: 1, name: stem, status: 'waiting' });
   return doc;
 }
+
+// ---- books read before -------------------------------------------------------------------------
+
+async function showRecent() {
+  const el = $('#recent');
+  const list = await store.recent().catch(() => []);
+  el.replaceChildren();
+  el.hidden = !list.length;
+  if (!list.length) return;
+  const h = document.createElement('h3');
+  h.textContent = 'کتاب‌هایی که پیش‌تر خوانده‌اید';
+  el.append(h);
+  for (const x of list.slice(0, 12)) {
+    const row = document.createElement('div');
+    row.className = 'recent';
+    const name = document.createElement('span');
+    name.textContent = x.name;
+    name.dir = 'auto';
+    const info = document.createElement('small');
+    info.textContent = `${fa.format(x.read)} صفحه خوانده شده · ${new Date(x.when ?? 0).toLocaleDateString('fa-IR')}`;
+    const go = document.createElement('button');
+    go.textContent = 'ادامه';
+    go.title = x.handle ? 'باز کردن همین فایل' : 'همین فایل را دوباره انتخاب کنید؛ صفحه‌های خوانده‌شده از حافظه برمی‌گردند';
+    go.onclick = async (e) => {
+      e.stopPropagation();
+      if (x.handle) {
+        try {
+          if ((await x.handle.queryPermission?.({ mode: 'read' })) !== 'granted' && (await x.handle.requestPermission?.({ mode: 'read' })) !== 'granted') throw new Error('اجازه داده نشد');
+          await addFiles([await x.handle.getFile()], [x.handle]);
+          return;
+        } catch (err) { status(`${x.name}: ${err instanceof Error ? err.message : err}؛ فایل را دوباره انتخاب کنید.`, true); }
+      }
+      if (picker) pickFiles(); else input.click();
+    };
+    const del = document.createElement('button');
+    del.textContent = 'پاک کردن';
+    del.title = 'آنچه از این کتاب در مرورگر مانده پاک شود';
+    del.onclick = async (e) => { e.stopPropagation(); await store.forget(x.key); try { localStorage.removeItem(`parisaocr-at:${x.key}`); } catch { /* storage off */ } showRecent(); };
+    row.append(name, info, go, del);
+    el.append(row);
+  }
+}
+showRecent();
 
 // ---- reading -----------------------------------------------------------------------------------
 
@@ -201,11 +320,14 @@ async function read(p) {
     await previews(p, img);
     if (current === p) show(p);
     const t = performance.now();
-    const r = await call({ type: 'page', name: p.name, width: img.width, height: img.height, data: img.data.buffer }, [img.data.buffer],
+    const r = await call({ type: 'page', name: p.name, width: img.width, height: img.height, data: img.data.buffer, ebook: true }, [img.data.buffer],
       (stage) => status(`${where}: ${stage === 'detect' ? 'پیدا کردن خط‌ها' : 'خواندن خط‌ها'}…`));
     p.seconds = (performance.now() - t) / 1000;
     p.result = r.page;
     setStatus(p, 'done');
+    store.keepPage(p.doc.key, p.n, { result: r.page, width: p.width, height: p.height, view: p.view, rotate: p.rotate, existing: p.existing, seconds: p.seconds }, p.doc.file)
+      .catch((e) => console.warn('not kept:', e));
+    book.addPage(p);
     state.results.push({ name: p.name, text: r.page.text, hocr: r.page.hocr, seconds: p.seconds, detect: r.page.seconds.detect, read: r.page.seconds.read, lines: r.page.records.length });
     downloads.hidden = false;
   } catch (e) {
@@ -319,17 +441,20 @@ function listDoc(doc) {
     b.append(img, label);
     b.onclick = () => {
       show(p);
-      if (p.status === 'waiting') { // read it next
-        const k = queue.indexOf(p);
-        if (k > 0) { queue.splice(k, 1); queue.unshift(p); } else if (k < 0) queue.unshift(p);
-        pump();
-      }
+      if (p.status === 'waiting') readNext(p);
     };
     /** @type {any} */ (b).page = p;
     p.el = b;
     listEl.append(b);
     lazyThumbs.observe(b);
   }
+}
+
+/** Read page P next. @param {Page} p */
+function readNext(p) {
+  const k = queue.indexOf(p);
+  if (k > 0) { queue.splice(k, 1); queue.unshift(p); } else if (k < 0) queue.unshift(p);
+  pump();
 }
 
 /** @param {Page} p */
@@ -350,13 +475,20 @@ function setStatus(p, s) {
 // ---- one page: image, boxes, text --------------------------------------------------------------
 
 let shown = 0;
+/** The page shown last of a file (its number), kept in the browser. @param {Doc} d */
+function lastPage(d) {
+  try { return localStorage.getItem(`parisaocr-at:${d.key}`); } catch { return null; }
+}
+
 /** @param {Page} p */
 async function show(p) {
   const token = ++shown;
+  try { localStorage.setItem(`parisaocr-at:${p.doc.key}`, String(p.n)); } catch { /* storage full or off */ }
   if (current?.el) current.el.classList.remove('current');
   current = p;
   p.el?.classList.add('current');
   $('#page-name').textContent = p.name;
+  book.pageShown();
   if (!p.preview) {
     sheetImg.removeAttribute('src');
     const url = await quickLook(p, PREVIEW_WIDTH).catch(() => '');

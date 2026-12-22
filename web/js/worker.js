@@ -1,10 +1,16 @@
 // The models, off the page's main thread so it stays responsive while pages are read.
 //
 // Messages in:  { id, type: 'load', threads, gpu: 'auto' | 'on' | 'off' }
-//               { id, type: 'page', name, width, height, data: ArrayBuffer (RGBA) }
+//               { id, type: 'page', name, width, height, data: ArrayBuffer (RGBA), ebook?: boolean }
+//               { id, type: 'digits', width, height, data: ArrayBuffer (RGBA), boxes: [x0, y0, x1, y1][] }
 // Messages out: { id, type: 'progress', stage }
-//               page: { text, hocr, records (output.jsonl's), smallText, seconds }
-//               { id, threads, gpu, seconds }  /  { id, page }  /  { id, error }
+//               page: { text, hocr, records (output.jsonl's), smallText, seconds,
+//                       ink?: zlib(np.packbits(gray < 128, axis=1)), notenum?: { row: number } }
+//               { id, threads, gpu, seconds }  /  { id, page }  /  { id, words }  /  { id, error }
+//
+// With ebook set, a page also gives what the EPUB converter needs of its image: its ink, and the
+// note numbers re-read from it (ebook/notenum.js). 'digits' reads crops of a page with decoding
+// restricted to digits and note signs (footnote marks, ebook/markers.js).
 //
 // With a WebGPU adapter that is a real GPU, both models run on it: the line detector as is and the
 // recognizer as a float model (int8 operators run slowly there, on the CPU). Measured in Chromium on an
@@ -13,13 +19,19 @@
 
 import { Detector } from './detector.js';
 import { hocr, pageText, readPage, records } from './pipeline.js';
-import { Reader } from './reader.js';
+import { RAW_LINE, Reader } from './reader.js';
+import { crop } from './imaging.js';
+import { grayFromRGBA } from './pipeline.js';
+import { compress, packInk } from './ebook/ink.js';
+import { ALLOWED, rereadPage } from './ebook/notenum.js';
 
 /** @type {Detector | null} */
 let detector = null;
 /** @type {Reader | null} */
 let reader = null;
 let engine = '';
+/** @type {Reader | null} */
+let digits = null;
 
 /** Requests run one after another: a session cannot run twice at the same time. */
 let queue = Promise.resolve();
@@ -62,6 +74,7 @@ async function load(threads, gpu = 'auto') {
       detector = new Detector(ort, det);
       // all lines of a page in one batch: the GPU is not slower with long batches, and fewer runs are faster
       reader = new Reader(ort, rec, meta, { maxPixels: 20000 });
+      digits = reader.restricted(ALLOWED);
       engine = `parisaocr web; ${meta.gpuModel}; onnxruntime-web ${ort.env.versions.common} webgpu`;
       return { threads: ort.env.wasm.numThreads, gpu: true, seconds: (performance.now() - started) / 1000 };
     } catch (e) {
@@ -75,6 +88,7 @@ async function load(threads, gpu = 'auto') {
   const [det, rec] = await Promise.all([meta.detector, meta.model].map(async (name) => ort.InferenceSession.create(await bytes(models, name), options)));
   detector = new Detector(ort, det);
   reader = new Reader(ort, rec, meta);
+  digits = reader.restricted(ALLOWED);
   engine = `parisaocr web; ${meta.model}; onnxruntime-web ${ort.env.versions.common}`;
   return { threads: ort.env.wasm.numThreads, gpu: false, seconds: (performance.now() - started) / 1000 };
 }
@@ -91,22 +105,41 @@ async function page(msg) {
   if (!detector || !reader) throw new Error('the models are not loaded');
   const rgba = { width: msg.width, height: msg.height, data: new Uint8ClampedArray(msg.data) };
   const p = await readPage(rgba, detector, reader, (stage) => self.postMessage({ id: msg.id, type: 'progress', stage }));
-  return {
-    page: {
-      text: pageText(p.columns),
-      hocr: hocr(msg.name, msg.name, p.width, p.height, p.columns, engine),
-      records: records(msg.name, p.columns),
-      smallText: p.smallText,
-      seconds: p.seconds,
-    },
+  const rows = records(msg.name, p.columns);
+  /** @type {Record<string, any>} */
+  const out = {
+    text: pageText(p.columns),
+    hocr: hocr(msg.name, msg.name, p.width, p.height, p.columns, engine),
+    records: rows,
+    smallText: p.smallText,
+    seconds: p.seconds,
   };
+  if (msg.ebook) {
+    const gray = { width: p.width, height: p.height, channels: 1, data: p.gray.data };
+    out.ink = await compress(packInk(gray.data, p.width, p.height));
+    out.notenum = await rereadPage({ index: 1, id: msg.name, width: p.width, height: p.height, records: rows },
+      (boxes) => readCrops(gray, boxes));
+  }
+  return { page: out };
+}
+
+/** Crops of a grey page read with decoding restricted to digits and note signs. @param {any} gray @param {number[][]} boxes */
+async function readCrops(gray, boxes) {
+  if (!digits) throw new Error('the models are not loaded');
+  return digits.readMany(boxes.map((b) => [crop(gray, /** @type {any} */ (b)), RAW_LINE]));
+}
+
+/** @param {{ width: number, height: number, data: ArrayBuffer, boxes: number[][] }} msg */
+async function readDigits(msg) {
+  const gray = grayFromRGBA(new Uint8ClampedArray(msg.data), msg.width, msg.height);
+  return { words: (await readCrops(gray, msg.boxes)).map((lines) => lines.flat()) };
 }
 
 self.onmessage = (/** @type {MessageEvent} */ event) => {
   const msg = event.data;
   queue = queue.then(async () => {
     try {
-      const result = msg.type === 'load' ? await load(msg.threads, msg.gpu) : await page(msg);
+      const result = msg.type === 'load' ? await load(msg.threads, msg.gpu) : msg.type === 'digits' ? await readDigits(msg) : await page(msg);
       self.postMessage({ id: msg.id, ...result });
     } catch (e) {
       self.postMessage({ id: msg.id, error: String(e instanceof Error ? e.message : e) });

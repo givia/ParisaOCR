@@ -20,15 +20,31 @@ export class Reader {
    * @param {any} session an InferenceSession of the recognition model
    * @param {{ alphabet: string[], config: { height?: number, stride?: number } }} meta the model's
    *   metadata (onnxruntime-web does not expose it: tools/build.py writes it next to the model)
-   * @param {{ maxPixels?: number }} [options]
+   * @param {{ maxPixels?: number, allowed?: Iterable<string> | null }} [options] allowed: the
+   *   characters decoding is restricted to (the rest of each frame's probability goes to the CTC
+   *   blank, so a letter becomes "nothing here" and not its nearest digit), as OnnxReader's
    */
-  constructor(ort, session, { alphabet, config }, { maxPixels = 2000 } = {}) {
+  constructor(ort, session, { alphabet, config }, { maxPixels = 2000, allowed = null } = {}) {
     this.ort = ort;
     this.session = session;
+    this.meta = { alphabet, config };
     this.chars = alphabet; // label k (k >= 1) is chars[k - 1]; 0 is blank
     this.height = config.height ?? 64;
     this.stride = config.stride ?? 4;
     this.maxPixels = maxPixels;
+    /** @type {Uint8Array | null} */
+    this.keep = null;
+    if (allowed != null) {
+      const set = new Set(allowed);
+      this.keep = new Uint8Array(alphabet.length + 1);
+      this.keep[0] = 1;
+      alphabet.forEach((c, k) => { this.keep[k + 1] = set.has(c) || (c === PLACEHOLDER && set.has(ZWNJ)) ? 1 : 0; });
+    }
+  }
+
+  /** A reader on the same session whose decoding is restricted to ALLOWED. @param {Iterable<string>} allowed */
+  restricted(allowed) {
+    return new Reader(this.ort, this.session, this.meta, { maxPixels: this.maxPixels, allowed });
   }
 
   /**
@@ -96,6 +112,7 @@ export class Reader {
     const logits = res.logits, frames = res.frames;
     const [, T, C] = logits.dims;
     const L = /** @type {Float32Array} */ (logits.data);
+    const keep = this.keep;
     return inputs.map((inp, k) => {
       const n = Number(frames.data[k]);
       const probs = new Float32Array(n * C);
@@ -106,6 +123,11 @@ export class Reader {
         let s = 0;
         for (let c = 0; c < C; c++) { const e = Math.exp(L[o + c] - m); probs[t * C + c] = e; s += e; }
         for (let c = 0; c < C; c++) probs[t * C + c] /= s;
+        if (keep) {
+          let rest = 0;
+          for (let c = 0; c < C; c++) if (!keep[c]) { rest += probs[t * C + c]; probs[t * C + c] = 0; }
+          probs[t * C] += rest;
+        }
       }
       return this.words(probs, n, C, inp.scale, images[k]);
     });
