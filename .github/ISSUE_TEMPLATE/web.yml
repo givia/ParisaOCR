@@ -1,0 +1,25 @@
+name: Web page (صفحه‌ی وب)
+description: A problem or a suggestion about givia.github.io/ParisaOCR · اشکال یا پیشنهاد درباره‌ی صفحه‌ی وب
+labels: ["web"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ممنون! فارسی یا انگلیسی بنویسید. این‌جا عمومی است: فقط صفحه‌هایی را پیوست کنید که اجازه‌ی انتشارشان را دارید.
+        Thank you. This is public: please only attach pages you are allowed to share.
+  - type: textarea
+    id: what
+    attributes:
+      label: چه کردید و چه شد؟ · What did you do, and what happened?
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: فایل گزارش · Report file
+      description: فایلی را که دکمه‌ی «گزارش اشکال» ذخیره کرد این‌جا بکشید (اختیاری). تصویر صفحه‌ی کتاب هم در آن هست، مگر آن را برداشته باشید. · Drag the file saved by «گزارش اشکال» here (optional). It holds the page's image unless you left it out.
+  - type: input
+    id: browser
+    attributes:
+      label: مرورگر و دستگاه · Browser and device
+      placeholder: Chrome, Windows 11

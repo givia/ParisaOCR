@@ -12,7 +12,7 @@ for f in models/recognizer.json models/roles.json models/roles.bin models/parisa
          models/parisaocr-fa-0.2.gpu.onnx models/ppocrv6-det-small.onnx; do
   [ -s "$f" ] || { echo "$f is missing: run web/tools/build.py" >&2; exit 1; }
 done
-cp -r index.html app.css coi.js js fonts vendor models "$root/LICENSE" "$root/NOTICE" "$out"
+cp -r index.html app.css coi.js icon.svg card.png js fonts vendor models "$root/LICENSE" "$root/NOTICE" "$out"
 find "$out" -name '*.md' ! -name 'LICENSE*' -delete
 touch "$out/.nojekyll"
 [ $# -eq 0 ] || exit 0

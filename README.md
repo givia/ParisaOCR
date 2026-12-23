@@ -32,7 +32,8 @@ Your files are not uploaded: the page downloads the models (about 17 MB, or
 the graphics card through WebGPU when the browser offers it, otherwise the CPU,
 and takes about a second per page on a fast desktop computer. Your work is saved in the
 browser, so you can close the page and go on later. The page is in Persian, and
-has been tested in Chrome only. It uses no language model; for `--llm`, and for
+has been tested in Chrome and Firefox; correcting an e-book needs a computer's
+screen, not a phone's. It uses no language model; for `--llm`, and for
 batches from the command line, install the package. To run the page yourself,
 see [web/README.md](web/README.md).
 
@@ -358,7 +359,8 @@ is PaddleOCR's (Apache-2.0); see [NOTICE](NOTICE).
 مگابایت برای خواندن با کارت گرافیک) و کار روی رایانهٔ خودتان انجام می‌شود. اگر مرورگر
 WebGPU داشته باشد با کارت گرافیک می‌خواند، وگرنه با CPU؛ روی یک رایانهٔ رومیزی سریع هر
 صفحه حدود یک ثانیه طول می‌کشد. کارتان در مرورگر ذخیره می‌شود و می‌توانید بعداً ادامه دهید.
-این صفحه فقط در Chrome آزمایش شده است و از مدل زبانی استفاده نمی‌کند؛ برای `--llm` و کار با
+این صفحه در Chrome و Firefox آزمایش شده است؛ برای اصلاح EPUB به صفحهٔ کامپیوتر نیاز
+دارید، نه گوشی. صفحه از مدل زبانی استفاده نمی‌کند؛ برای `--llm` و کار با
 خط فرمان، بسته را نصب کنید.
 
 ### روی رایانه

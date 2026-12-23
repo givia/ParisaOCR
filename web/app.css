@@ -292,3 +292,12 @@ dialog kbd, #help-roles kbd { border: 1px solid var(--line); border-radius: 5px;
 #unsaved[hidden] { display: none; }
 #backups-list { display: flex; flex-direction: column; gap: .4rem; margin-bottom: .8rem; max-height: 50vh; overflow: auto; }
 #backups-list .row { justify-content: space-between; align-items: center; }
+
+.preview { padding: .5rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+a { color: var(--accent); }
+#small { margin: 0; padding: .45rem 1rem; background: var(--box-on); font-size: .9rem; }
+body.book #small { display: none; }
+@media (max-width: 760px) {
+  body.book #small { display: block; }
+  #issues { flex-wrap: wrap; white-space: normal; }
+}
