@@ -469,7 +469,6 @@ function setThumb(p) {
 function setStatus(p, s) {
   p.status = s;
   if (p.el) p.el.className = `thumb ${s}${p === current ? ' current' : ''}`;
-  if (s === 'reading' && p.el) p.el.scrollIntoView({ block: 'nearest' });
 }
 
 // ---- one page: image, boxes, text --------------------------------------------------------------
@@ -481,6 +480,29 @@ function lastPage(d) {
 }
 
 /** @param {Page} p */
+/** The page BY pages on from the one shown (in the list's order), or null. @param {number} by */
+function pageBeside(by) {
+  const all = docs.flatMap((d) => d.pages), k = current ? all.indexOf(current) : -1;
+  return k < 0 ? null : all[k + by] ?? null;
+}
+/** Show the page BY pages on (read it next if it is not read yet). @param {number} by */
+function step(by) {
+  const p = pageBeside(by);
+  if (!p) return;
+  show(p);
+  if (p.status === 'waiting') readNext(p);
+  p.el?.scrollIntoView({ block: 'nearest' });
+}
+$('#page-prev').onclick = () => step(-1);
+$('#page-next').onclick = () => step(1);
+document.addEventListener('keydown', (e) => {
+  const t = /** @type {HTMLElement} */ (e.target);
+  if (e.ctrlKey || e.metaKey || e.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable) return;
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  step(e.key === 'ArrowLeft' ? 1 : -1); // a right-to-left book: the next page is to the left
+});
+
 async function show(p) {
   const token = ++shown;
   try { localStorage.setItem(`parisaocr-at:${p.doc.key}`, String(p.n)); } catch { /* storage full or off */ }
@@ -488,6 +510,11 @@ async function show(p) {
   current = p;
   p.el?.classList.add('current');
   $('#page-name').textContent = p.name;
+  const [before, after] = [pageBeside(-1), pageBeside(1)];
+  /** @type {HTMLButtonElement} */ ($('#page-prev')).disabled = !before;
+  /** @type {HTMLButtonElement} */ ($('#page-next')).disabled = !after;
+  $('#page-prev').title = before ? `صفحه‌ی قبلی: ${before.name} (→)` : '';
+  $('#page-next').title = after ? `صفحه‌ی بعدی: ${after.name} (←)` : '';
   book.pageShown();
   if (!p.preview) {
     sheetImg.removeAttribute('src');

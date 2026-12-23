@@ -148,7 +148,7 @@ export function applyPages(layouts, reviewed) {
     if (L.kind === 'text') { // tables the person says are not (their lines are text again), or that a drawn picture covers
       const off = (/** @type {any} */ r) => r.kind === 'table' && (
         (Array.isArray(untables) && untables.some((/** @type {any} */ b) => overlapShare(r.bbox, b.map(pyInt)) > 0.5))
-        || (Array.isArray(figures) && figures.some((/** @type {any} */ b) => overlapShare(r.bbox, b.map(pyInt)) > 0.3)));
+        || (Array.isArray(figures) && figures.some((/** @type {any} */ b) => overlapShare(r.bbox, b.map(pyInt)) > 0.3 || overlapShare(b.map(pyInt), r.bbox) > 0.3)));
       for (const r of L.regions.filter(off)) {
         L.body.push(...r.lines);
         L.regions.splice(L.regions.indexOf(r), 1);
@@ -163,8 +163,12 @@ export function applyPages(layouts, reviewed) {
         const [x0, y0, x1, y1] = box.map(pyInt);
         const inside = L.body.filter((/** @type {any} */ l) => x0 - 5 <= (l.bbox[0] + l.bbox[2]) / 2 && (l.bbox[0] + l.bbox[2]) / 2 <= x1 + 5
           && y0 - 5 <= yc(l) && yc(l) <= y1 + 5);
+        // lines taken for notes too: a rule of the drawing may have passed for the notes' separator
+        const low = L.notes.filter((/** @type {any} */ l) => x0 - 5 <= (l.bbox[0] + l.bbox[2]) / 2 && (l.bbox[0] + l.bbox[2]) / 2 <= x1 + 5
+          && y0 - 5 <= yc(l) && yc(l) <= y1 + 5);
         L.body = L.body.filter((/** @type {any} */ l) => !inside.includes(l));
-        L.regions.push(region('figure', [x0, y0, x1, y1], inside));
+        L.notes = L.notes.filter((/** @type {any} */ l) => !low.includes(l));
+        L.regions.push(region('figure', [x0, y0, x1, y1], [...inside, ...low]));
       }
       // the captions a person tied to the pictures (the port's own field): their lines leave the text, and the
       // picture's own lines, for its caption

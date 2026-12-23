@@ -32,12 +32,13 @@ const PARA_ROLES = ['body', 'quote', 'reference', 'verse', 'other'];
 const PAGE_TYPES = [['text', 'متن'], ['opening', 'آغاز فصل'], ['part', 'آغاز بخش'], ['contents', 'فهرست'], ['cover', 'جلد'],
   ['title', 'صفحه‌ی عنوان'], ['imprint', 'شناسنامه'], ['dedication', 'تقدیم'], ['epigraph', 'سرلوحه'], ['endnotes', 'یادداشت‌های پایانی'],
   ['bibliography', 'کتاب‌نامه'], ['index', 'نمایه'], ['figure', 'تصویر'], ['table', 'جدول'], ['ad', 'آگهی'], ['blank', 'سفید'], ['other', 'دیگر']];
-const GROUPS = { notes: 'پانویس‌ها', chapters: 'فصل‌ها', pages: 'صفحه‌ها' };
+const GROUPS = { lines: 'خط‌های جامانده', notes: 'پانویس‌ها', chapters: 'فصل‌ها', pages: 'صفحه‌ها' };
 const KIND_TEXT = /** @type {Record<string, (x: any) => string>} */ ({
   note: (x) => `پانویس ${fa.format(x.detail.num)} نشانه‌ای در متن ندارد`,
   marker: (x) => `نشانه‌ی «${x.detail.mark}» در متن پانویسی ندارد`,
   numbering: (x) => `شماره‌ی پانویس ${x.detail.missing.map((/** @type {number} */ k) => fa.format(k)).join('، ')} در این صفحه نیست`,
   contents: (x) => `«${x.text}» در فهرست هست ولی فصلی با این عنوان پیدا نشد`,
+  dropped: () => 'این خط بد خوانده شده و از کتاب جا مانده: متنش را درست کنید و نقشش را «متن» بگذارید',
   left: () => 'این صفحه در کتاب نیامده (نسخه‌ی دوم صفحه‌ای دیگر دانسته شد)',
 });
 
@@ -71,11 +72,22 @@ const S = {
   drawPic: false, // waiting for a box drawn round a part of the page that is a picture
   /** @type {number | null} */ capFor: null, // the picture whose caption lines are being picked
   /** @type {number | null} */ tbl: null, // the picked table the converter found
+  edits: 0, // counts the person's changes: a build is fresh only if none came after its start
   gen: 0, // which book is open: a build of one closed since is dropped
 };
 
+// the converter's own failure (it did not load, or broke off): said, not waited for
+worker.onerror = (e) => {
+  const why = new Error(e.message || 'بخش سازنده‌ی کتاب بار نشد؛ صفحه را تازه کنید');
+  for (const p of pending.values()) p.reject(why);
+  pending.clear();
+  broken = true;
+};
+let broken = false;
+
 /** @param {any} msg */
 function call(msg, progress) {
+  if (broken) return Promise.reject(new Error('بخش سازنده‌ی کتاب از کار افتاده؛ صفحه را تازه کنید (کارتان ذخیره است)'));
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, progress });
@@ -201,7 +213,7 @@ export function reset() {
 
 async function rebuild() {
   if (S.building) { S.again = true; return; }
-  const gen = S.gen;
+  const gen = S.gen, edits = S.edits;
   const read = host.docs.flatMap((d) => d.pages).filter((p) => p.status === 'done' && p.result?.ink);
   if (!read.length) return;
   S.building = true;
@@ -211,14 +223,18 @@ async function rebuild() {
     const r = await call({ type: 'build', corrections: S.corrections, meta: { title: host.docs[0]?.stem } },
       (stage) => setBuilding(true, stage));
     if (gen !== S.gen) { S.again = true; return; } // built for a book closed since
+    const cur = host.current()?.index, old = JSON.stringify(S.view?.pages?.[cur] ?? null);
     S.view = r.view;
     lastSeconds = r.seconds;
     for (const pdf of Object.keys(S.corrections.pages)) {
       const p = pageOf(Number(pdf));
       if (p && S.view.pages[pdf]) overlay(p, S.view.pages[pdf]);
     }
-    S.stale = false;
-    draw();
+    const was = S.stale;
+    S.stale = edits !== S.edits; // changed since this build began: the next one has it
+    // pages read meanwhile rebuild the book every few seconds: this page is drawn again only if it changed, so
+    // that its menu does not move under the pointer
+    if (was !== S.stale || cur !== host.current()?.index || old !== JSON.stringify(S.view.pages[cur] ?? null)) draw();
     renderIssues();
     renderPreview();
     $('#book-built').textContent = `${fa.format(read.length)} صفحه، ${fa.format(Math.round(r.seconds * 10) / 10)} ثانیه`;
@@ -227,7 +243,15 @@ async function rebuild() {
   } finally {
     S.building = false;
     setBuilding(false);
-    if (S.again) { S.again = false; soon(); }
+    if (S.again || (S.stale && !timer)) { S.again = false; soon(); }
+  }
+}
+
+/** Wait for a build that has every change (what is saved must be what is shown). */
+async function fresh() {
+  while (!S.view || S.stale || S.building) {
+    if (S.building) await new Promise((r) => setTimeout(r, 50));
+    else { clearTimeout(timer); timer = 0; const view = S.view; await rebuild(); if (S.view === view) return; } // failed: said so already
   }
 }
 
@@ -294,10 +318,42 @@ function overlay(p, decided) {
   decided.reviewed = true;
 }
 
+/**
+ * EDITS with the note numbers the converter only supposed (`implied`: a page's one note, its number not read) set
+ * as the person's: once another note has a number the converter would no longer suppose them.
+ * @param {any} decided @param {any} edits
+ */
+function pinned(decided, edits) {
+  const lines = edits.lines ?? {};
+  if (!Object.values(lines).some((/** @type {any} */ f) => 'n' in f || 'r' in f || 'm' in f)) return edits;
+  const out = { ...lines };
+  for (const [row, d] of Object.entries(decided.lines ?? {})) {
+    if (d.implied && d.n && !('n' in (out[row] ?? {})) && !('r' in (out[row] ?? {}))) out[row] = { ...out[row], n: d.n };
+  }
+  return { ...edits, lines: out };
+}
+
+const NAME_OF_FIELD = /** @type {Record<string, string>} */ ({ x: 'متن خط عوض شد', n: 'شماره‌ی پانویس عوض شد', m: 'نشانه‌ی پانویس جابه‌جا شد', l: 'سطح عنوان عوض شد', p: 'آغاز بند عوض شد',
+  type: 'نوع صفحه عوض شد', pn: 'شماره‌ی چاپی صفحه عوض شد', figures: 'تصویرهای صفحه عوض شد', captions: 'زیرنویس تصویر عوض شد', crop: 'برش تصویر عوض شد', rotate: 'تصویر چرخید', untables: 'جدول برداشته شد' });
+let toastTimer = 0;
+/** Say what EDITS did, with a way back: a key pressed by mistake must not pass unseen. @param {any} edits */
+function toast(edits) {
+  const lines = Object.values(edits.lines ?? {}), page = Object.keys(edits.page ?? {});
+  const roles = lines.filter((/** @type {any} */ f) => f.r);
+  const f = roles.length ? null : Object.keys(lines[0] ?? {})[0] ?? page[0];
+  $('#toast-text').textContent = roles.length ? `${roles.length > 1 ? `${fa.format(roles.length)} خط` : 'خط'} شد: ${ROLE_NAME[/** @type {any} */ (roles[0]).r] ?? ''}` : NAME_OF_FIELD[f ?? ''] ?? 'تغییر ثبت شد';
+  $('#toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 6000);
+}
+
 /** Change page P: EDITS as review.editPage takes them. @param {any} p @param {any} edits */
 function edit(p, edits) {
   const decided = S.view?.pages?.[p.index];
   if (!decided) return;
+  S.edits += 1;
+  toast(edits);
+  edits = pinned(decided, edits);
   review.editPage(S.corrections, p.index, decided, rowsOf(p), edits);
   overlay(p, decided); // shown at once on the page, before the book is built again
   S.stale = true;
@@ -309,6 +365,9 @@ function edit(p, edits) {
 function undo() {
   const entry = review.undo(S.corrections);
   if (!entry) return;
+  S.edits += 1;
+  S.stale = true;
+  $('#toast').hidden = true;
   keep();
   if (entry.pdf) { const p = pageOf(entry.pdf); if (p && p !== host.current()) host.show(p); }
   later(10);
@@ -326,6 +385,8 @@ function decidedNow() {
 export function draw() {
   const layer = /** @type {SVGSVGElement} */ (/** @type {unknown} */ ($('#book-layer')));
   layer.replaceChildren();
+  document.body.classList.toggle('cutting', S.cut);
+  $('#book-cut').classList.toggle('on', S.cut);
   const pop = $('#pop');
   const now = decidedNow();
   document.body.classList.toggle('decided', Boolean(now)); // a page read but not built yet keeps the OCR's boxes
@@ -601,7 +662,7 @@ function drawTables(p, d, layer) {
     r.append(title);
     layer.append(r);
     const tag = document.createElementNS(SVG, 'text');
-    tag.setAttribute('x', String(x1)); tag.setAttribute('y', String(Math.max(unit * 1.4, y0 - unit * 0.4))); // just over the box, at its right
+    tag.setAttribute('x', String(Math.max(x1, unit * 12))); tag.setAttribute('y', String(Math.max(unit * 1.4, y0 - unit * 0.4))); // just over the box, at its right
     tag.setAttribute('class', 'tbl-tag');
     tag.textContent = `جدول ${fa.format(k + 1)}`;
     tag.dataset.tbl = String(k);
@@ -778,7 +839,7 @@ function placePop(p, d) {
   const pop = $('#pop');
   if (S.pic !== null && !S.drawPic) { picPop(p, d); return; }
   if (S.tbl !== null && !S.drawPic) { tablePop(p, d); return; }
-  if (!S.sel.length || S.linking || S.cut) { pop.hidden = true; return; } // out of the way while a word or a height is picked
+  if (!S.sel.length || S.cut) { pop.hidden = true; return; }
   const typing = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
   if (typing && pop.contains(document.activeElement) && !pop.hidden && pop.dataset.rows === S.sel.join(',')) return; // being typed in
   pop.dataset.rows = S.sel.join(',');
@@ -940,7 +1001,6 @@ function renderSide(now) {
   const l1 = document.createElement('label'); l1.append('نوع ', type);
   const l2 = document.createElement('label'); l2.append('شماره‌ی چاپی ', pn);
   info.append(l1, l2);
-  if (S.stale) { const s = document.createElement('span'); s.className = 'muted'; s.textContent = '(تغییرها در حال اعمال…)'; info.append(s); }
   // the page's notes
   const list = $('#book-notes');
   list.replaceChildren();
@@ -985,7 +1045,11 @@ function showLines(pdf, rows) {
   S.sel = [...rows];
   S.linking = null;
   draw();
-  requestAnimationFrame(() => $(`#book-layer rect[data-row="${rows[0]}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  const see = () => $(`#book-layer rect[data-row="${rows[0]}"]`)?.scrollIntoView({ block: 'center' });
+  requestAnimationFrame(see);
+  // a page just opened gets its height with its picture
+  const img = /** @type {HTMLImageElement} */ ($('#sheet-img'));
+  img.addEventListener('load', () => { if (host.current() === p && S.sel.includes(rows[0])) see(); }, { once: true });
 }
 
 /** The book's table of contents, as the EPUB will have it, and the printed contents' entries not found in the text. */
@@ -1112,7 +1176,9 @@ async function showPictures(frame, token) {
 // ---- the issues ----------------------------------------------------------------------------------------
 
 function openIssues() {
-  return (S.view?.issues ?? []).filter((/** @type {any} */ x) => !S.ignored.has(x.id));
+  // a line the person left out themselves is no question
+  const mine = (/** @type {any} */ x) => x.kind === 'dropped' && S.corrections.pages[x.pdf]?.lines.find((/** @type {any} */ l) => l.i === x.detail.row)?.h?.includes('r');
+  return (S.view?.issues ?? []).filter((/** @type {any} */ x) => !S.ignored.has(x.id) && !mine(x));
 }
 
 function renderIssues() {
@@ -1149,6 +1215,13 @@ function go(k) {
   S.issue = ((k % all.length) + all.length) % all.length;
   const x = all[S.issue], p = x.pdf != null ? pageOf(x.pdf) : null;
   if (p) host.show(p);
+  const d = p && S.view.pages[p.index];
+  if (d) {
+    const row = x.kind === 'dropped' ? x.detail.row
+      : x.kind === 'note' ? Object.entries(d.lines).find(([, l]) => l.r === 'note' && (l.n || 0) === x.detail.num)?.[0]
+        : x.kind === 'marker' ? findMarker(p.result.records, d, x.text)?.row : undefined;
+    if (row !== undefined) showLines(p.index, [Number(row)]);
+  }
   renderIssues();
 }
 
@@ -1391,7 +1464,7 @@ export function init(h) {
   $('#get-epub').onclick = async () => {
     /** @type {HTMLDetailsElement} */ ($('#downloads')).open = false;
     try {
-      if (!S.view || S.stale || S.building) await rebuild();
+      await fresh();
       host.status('ساختن EPUB (با تصویرها)…');
       const r = await call({ type: 'epub', meta: { title: host.docs[0]?.stem, ...(S.corrections.book?.meta ?? {}) } });
       const a = document.createElement('a');
@@ -1404,6 +1477,7 @@ export function init(h) {
       host.status(`EPUB ساخته نشد: ${e instanceof Error ? e.message : e}`, true);
     }
   };
+  $('#toast-undo').onclick = () => undo();
   $('#save-corrections').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(S.corrections, null, 1)], { type: 'application/json' }));
@@ -1416,6 +1490,8 @@ export function init(h) {
     if (!f) return;
     try {
       S.corrections = { ...review.empty(), ...JSON.parse(await f.text()) };
+      S.edits += 1;
+      S.stale = true;
       S.ignored = new Set(S.corrections.ignored ?? []);
       keep();
       later(10);

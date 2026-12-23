@@ -139,6 +139,16 @@ function plain(v) {
   return v;
 }
 
+/** Give the first line of a page's note its number where the converter only supposed it. @param {Record<string, any>} lines @param {any[]} notes @param {number} pdf */
+function implied(lines, notes, pdf) {
+  for (const note of notes) {
+    if (!note.num || note.how === 'endnote' || Object.values(lines).some((d) => d.r === 'note' && d.n === note.num)) continue;
+    const start = letters(note.text).slice(0, 12);
+    const at = Object.entries(lines).find(([row, d]) => d.r === 'note' && !d.n && start && letters(d.x ?? pages.get(pdf)?.records[Number(row)]?.text ?? '').startsWith(start));
+    if (at) Object.assign(at[1], { n: note.num, implied: true });
+  }
+}
+
 /**
  * What the page shows of the book: per PDF page its decisions (role etc. of every OCR row), its notes
  * and where they were linked; the book's chapters; its open issues.
@@ -186,7 +196,9 @@ function view(layouts, book, ordered, decided, files) {
     const captions = figs.map((/** @type {any} */ r) => [...new Set((r.caption ?? []).flatMap(rowsOfLine))]);
     const tables = (L?.regions ?? []).filter((/** @type {any} */ r) => r.kind === 'table').map((/** @type {any} */ r) => r.bbox.map(Math.round));
     const crop = L?.kind === 'figure' && L.crop ? L.crop.map(Math.round) : null;
-    out[pdf] = { ...plain(d), notes: notes[pdf] ?? [], marks: marks[pdf] ?? [], href: hrefs[pdf] ?? null, front: false, stamps: L?.page.stamps ?? [],
+    const shown = plain(d);
+    implied(shown.lines, notes[pdf] ?? [], pdf);
+    out[pdf] = { ...shown, notes: notes[pdf] ?? [], marks: marks[pdf] ?? [], href: hrefs[pdf] ?? null, front: false, stamps: L?.page.stamps ?? [],
       figures, captions, tables, crop, rotate: L?.rotate ?? 0 };
   }
   const chapters = book.chapters.map((/** @type {any} */ ch) => ({ kind: ch.kind, title: ch.title ?? '', pdf: pdfOf.get(ch.page) ?? null }));
@@ -271,6 +283,12 @@ function contents(files, pagesView, nOf, book) {
   return out;
 }
 
+/** OCR row ROW of PDF page PDF. @param {number} pdf @param {number} row */
+function lineOf(pdf, row) {
+  const page = pages.get(pdf), rec = page?.records[row];
+  return rec ? { bbox: rec.bbox, text: rec.text, page } : null;
+}
+
 const norm = (/** @type {string} */ t) => (t || '').replace(/[^\p{L}\p{N}_]+/gu, '');
 
 /**
@@ -307,7 +325,17 @@ function issues(book, ordered, pdfOf, nOf, notes, pagesView) {
   for (const e of report.get('toc_unmatched') ?? []) {
     out.push({ id: `contents:${norm(e.title).slice(0, 40)}`, kind: 'contents', group: 'chapters', pdf: pdfOf.get(e.page) ?? null, text: e.title, detail: { page: e.page, level: e.level } });
   }
-  const order = ['notes', 'chapters', 'pages'];
+  // lines of the text's width the converter left out because they were read badly: text lost without a word
+  for (const [pdf, v] of Object.entries(pagesView)) {
+    if (!nOf.has(Number(pdf)) || v.kind !== 'text') continue;
+    for (const [row, d] of Object.entries(v.lines ?? {})) {
+      const l = d.r === 'noise' ? lineOf(Number(pdf), Number(row)) : null;
+      if (l && l.bbox[2] - l.bbox[0] > 0.45 * l.page.width && l.text.trim().split(/\s+/).length >= 3) {
+        out.push({ id: `dropped:${pdf}:${row}`, kind: 'dropped', group: 'lines', pdf: Number(pdf), text: l.text, detail: { row: Number(row) } });
+      }
+    }
+  }
+  const order = ['lines', 'notes', 'chapters', 'pages'];
   out.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || (a.pdf ?? 0) - (b.pdf ?? 0));
   return out;
 }

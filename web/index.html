@@ -60,8 +60,11 @@
   <section id="recent" hidden></section>
   <nav id="pages" aria-label="صفحه‌ها" hidden></nav>
   <section id="view" hidden>
+    <button id="page-prev" class="page-nav" dir="ltr" title="صفحه‌ی قبلی (→)">›</button>
     <div id="sheet"><img id="sheet-img" alt=""><svg id="sheet-boxes" preserveAspectRatio="none"></svg><svg id="book-layer" preserveAspectRatio="none"></svg></div>
+    <button id="page-next" class="page-nav" dir="ltr" title="صفحه‌ی بعدی (←)">‹</button>
     <div id="hint" hidden></div>
+    <div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-undo">واگرد</button></div>
   </section>
   <section id="text" hidden>
     <div class="bar"><h2 id="page-name"></h2><span id="page-info"></span></div>

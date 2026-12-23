@@ -25,6 +25,7 @@
 // functions below. Start dicts ({kind, title, ...}) are plain objects; dicts that end up in the book are Maps.
 
 import { make } from './graph.js';
+import { RULES } from './rules.js';
 import * as labels from './labels.js';
 import * as marksMod from './marks.js';
 import { splitNotes } from './notes.js';
@@ -146,6 +147,7 @@ const LABEL = pyRe(`^(${LABEL_WORDS})\\s+\\S+`);
 const BARE_LABEL = pyRe(`(${LABEL_WORDS})\\s+\\S+`); // fullmatch
 const LEADERS = pyRe('(?:\\s*[.…·])+\\s*$|(?:\\s*[.…·]){2,}');
 const END_PUNCT = ['.', '،', ':', '؛', '!', '»', ')'];
+const IN_NUMBER = pyRe(`[${DIGITS}][.,،٫٬/ر]$`); // before digits that go on with a number
 const FRACTION = pyRe(`[${DIGITS}]+/[${DIGITS}]+`);
 const SEP_LINE = pyRe('[*٭✽✱\\s]+');
 const FIGURE_LIST = /تصاویر|تصویرها|عکس|نقشه|اشکال|شکل|نمودار|جدول|جداول/u; // "فهرست نقشه‌ها" etc.
@@ -655,6 +657,7 @@ export class Assembler {
     /** @type {Map<number, Set<number | null>>} */
     this.explicit = new Map();
     /** @type {Map<number, Set<number>>} */
+    this.lone = new Map(); // {page: [a marker without a note, the number of the note it belongs to]} (`pairLone`)
     this.claimed = new Map(); // {page: note numbers whose markers a person placed}
     this.prev_ended = true;
     /** @type {Map<string, any>} */
@@ -791,6 +794,8 @@ export class Assembler {
         if (note === null || note.linked) {
           // after closing punctuation a digit is a marker, misread ("۲" for "۴")
           note = '.»،؛:!؟)'.includes(charAt(text, start - 1)) && charAt(text, start - 1) !== '' ? following : null;
+          const lone = this.lone.get(pageNo);
+          if (note === null && lone && lone[0] === m[0] && !notes.get(lone[1]).linked) note = notes.get(lone[1]);
           if (note === null) {
             if (notes.size) this.report.get('stray_markers').push([pageNo, m[0], text.slice(Math.max(0, start - 25), end + 5)]);
             continue;
@@ -903,7 +908,29 @@ export class Assembler {
       }
     }
     this.explicit.set(n, explicit);
+    if (RULES.star) this.pairLone(L, n, out, explicit);
     return [...out.values()];
+  }
+
+  /**
+   * The page's only note without a marker and its only marker without a note belong together, whatever the marker was
+   * read as: `lone` keeps them for `inline`. @param {any} L @param {number} n @param {Map<number, any>} notes @param {Set<number | null>} explicit
+   */
+  pairLone(L, n, notes, explicit) {
+    const free = [...notes.keys()].filter((k) => !explicit.has(k));
+    if (free.length !== 1 || (this.claimed.get(n) ?? new Set()).size) return;
+    const strays = [], used = new Set();
+    for (const l of L.body) {
+      for (const m of l.text.matchAll(MARKER)) {
+        if (m[0] === MARK || rereadNumber(m[0]) !== null) return; // a mark found in the image: `inline` links it
+        if (m[1] && (toInt(m[1]) === 0 || IN_NUMBER.test(l.text.slice(0, m.index)))) continue; // "۳۸۰,۰۰۰", "۵ر۲"
+        if (!m[1] && !m[2]) continue;
+        const k = /** @type {number} */ (markerNum(m));
+        if (notes.has(k) && !used.has(k)) used.add(k); // that note's own marker; a second one like it has no note
+        else if (!this.unit_notes.has(k)) strays.push(m[0]);
+      }
+    }
+    if (strays.length === 1) this.lone.set(n, [strays[0], free[0]]);
   }
 
   /** Notes whose marker the page lost are attached at the end of the page's text. @param {number} n */

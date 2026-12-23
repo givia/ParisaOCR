@@ -11,6 +11,10 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { serialize } from '../../js/ebook/graph.js';
 import { compare } from './compare.mjs';
+import { RULES } from '../../js/ebook/rules.js';
+
+// Python has none of these; RULES=1 keeps them on, to see what they change
+if (!process.env.RULES) for (const k of Object.keys(RULES)) /** @type {any} */ (RULES)[k] = false;
 
 const args = process.argv.slice(2);
 const maxAt = args.indexOf('--max');

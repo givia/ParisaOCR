@@ -22,6 +22,7 @@ import { DIGITS, asciiDigits, isDigits } from './textutil.js';
 import { line as makeLine } from './source.js';
 import { attach, covered, relayout, relayoutHuman } from './labels.js';
 import { annotate, describe } from './roles.js';
+import { DRAWN, RULES, drawings, gridBox, innerRules, underline, withoutEdge } from './rules.js';
 
 export const GOOD_CONF = 85; // a line ParisaOCR read with at least this confidence counts as text
 
@@ -384,7 +385,23 @@ export async function analyze(page, headerLike = () => false, topZone = 0.1, foo
   // Tables: two or more vertical rules; the table spans them and the horizontal rules they cross.
   // Straight lines inside a picture (posts, masts, frames) are not a table: when the rules lie in a
   // figure region, the region grows to take them in (they were left out of its ink).
-  if (vr.length >= 2) {
+  let ruled = vr.length >= 2, grid = true;
+  if (RULES.tables && ruled) {
+    vr = withoutEdge(vr, W);
+    const frame = gridBox(vr, hr, W);
+    grid = frame !== null && facts.outside_mean < DRAWN;
+    if (!grid) {
+      vr = innerRules(vr, good, W);
+      const inner = vr;
+      ruled = inner.length >= 2 && L.regions.length > 0; // strokes of the picture found above: it grows to take them in
+      if (inner.length && !L.regions.length) {
+        const boxes = await ink.memo(`drawings:${boxesKey(good.map((l) => l.bbox))}`, (m) => drawings(pageInk(page, good, m).dense, inner, frame, good, W, H));
+        for (const b of boxes) L.regions.push(region('figure', [...b]));
+        hr = hr.filter((/** @type {number[]} */ r) => !boxes.some((b) => r[0] > b[1] - 12 && r[0] < b[3] + 12 && r[2] > b[0] && r[1] < b[2]));
+      }
+    }
+  }
+  if (ruled) {
     const vy0 = Math.min(...vr.map((r) => r[1])), vy1 = Math.max(...vr.map((r) => r[2]));
     const vx0 = Math.min(...vr.map((r) => r[0])), vx1 = Math.max(...vr.map((r) => r[0]));
     const hs = hr.filter((/** @type {number[]} */ r) => vy0 - 12 <= r[0] && r[0] <= vy1 + 12 && r[2] > vx0 - 12 && r[1] < vx1 + 12);
@@ -393,17 +410,19 @@ export async function analyze(page, headerLike = () => false, topZone = 0.1, foo
     if (drawing) {
       drawing.bbox = [Math.min(drawing.bbox[0], box[0]), Math.min(drawing.bbox[1], box[1]),
         Math.max(drawing.bbox[2], box[2]), Math.max(drawing.bbox[3], box[3])];
-    } else {
+    } else if (grid) {
       L.regions.push(region('table', box));
       const last = L.regions[L.regions.length - 1];
       L.regions = L.regions.filter((/** @type {any} */ r) => r.kind === 'table' || !overlaps(r.bbox, last.bbox));
     }
-    hr = hr.filter((/** @type {number[]} */ r) => !hs.some((/** @type {number[]} */ h) => cmp(h, r) === 0));
+    if (grid || drawing) hr = hr.filter((/** @type {number[]} */ r) => !hs.some((/** @type {number[]} */ h) => cmp(h, r) === 0));
   }
 
   // Footnote separator: the lowest remaining horizontal rule in the lower part of the page with text below it.
+  let underlined = false;
   for (const [y] of sorted(hr, (r) => r, true)) {
     if (y > 0.35 * H && lines.some((l) => Y0(l) > y) && lines.some((l) => Y1(l) < y)) {
+      if (RULES.underline && underline(y, lines)) { underlined = true; break; } // the text goes on below it, so no rule above it is the separator either
       L.rule_y = y;
       break;
     }
@@ -421,7 +440,10 @@ export async function analyze(page, headerLike = () => false, topZone = 0.1, foo
   }
   L.body = lines;
   if (L.rule_y === null) splitUnruledNotes(L);
+  const [body, notes] = [L.body, L.notes];
   learnedNotes(L, mode);
+  // on a page a reader underlined, the separator was not found: a note set apart by a gap and a star stays one
+  if (underlined && !L.notes.length && notes.length && lstrip(notes[0].text, ' -–').startsWith('*')) [L.body, L.notes] = [body, notes];
   metrics(L);
   return L;
 }

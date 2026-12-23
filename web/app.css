@@ -204,3 +204,21 @@ body.book.bare #book-layer rect.tbl, body.book.bare #book-layer text.tbl-tag { d
 #book-layer path.cap-tie { stroke: #16a085; stroke-width: 3; stroke-dasharray: 8 6; fill: none; pointer-events: none; }
 #book-layer rect.cap-of { fill: none; stroke: #16a085; stroke-width: 3; stroke-dasharray: 4 4; pointer-events: none; }
 #book-layer rect.cap-of.on { stroke-width: 5; }
+
+/* the previous and next page, beside the page, staying in sight while it scrolls */
+.page-nav { position: sticky; top: 45vh; align-self: flex-start; flex: none; margin: 0 .5rem; width: 2.4rem; height: 3.2rem; padding: 0; font-size: 1.8rem; line-height: 1;
+  border-radius: 8px; opacity: .55; }
+.page-nav:hover:not(:disabled) { opacity: 1; }
+.page-nav:disabled { visibility: hidden; }
+
+/* what the last change did, and the way back */
+#toast { position: fixed; bottom: 3rem; right: 1.5rem; z-index: 8; display: flex; align-items: center; gap: .8rem; background: #2c3e50; color: #fff; padding: .4rem .6rem .4rem 1rem;
+  border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); font-size: .9rem; }
+#toast[hidden] { display: none; }
+#toast button { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .5); }
+
+/* one line always: were it to wrap when a build starts, the menu below would move away from under the pointer */
+#issues { flex-wrap: nowrap; white-space: nowrap; }
+#issues > * { flex: none; }
+#issues > #issue-now { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#issues > .spacer { flex: 1 1 0; }
