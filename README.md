@@ -8,7 +8,33 @@ or internet needed), and costs a few cents per thousand pages to run.
 documents; see [Known limitations](#known-limitations). Feedback with example
 pages is very welcome.
 
-[فارسی](#فارسی) · [Model on Hugging Face](https://huggingface.co/givia/ParisaOCR) · [PyPI](https://pypi.org/project/parisaocr/)
+**[Try it in your browser](https://givia.github.io/ParisaOCR/)**: nothing to install, and your files stay on your machine.
+
+[فارسی](#فارسی) · [Web page](#on-the-web-nothing-to-install) · [Model on Hugging Face](https://huggingface.co/givia/ParisaOCR) · [PyPI](https://pypi.org/project/parisaocr/)
+
+## On the web, nothing to install
+
+**<https://givia.github.io/ParisaOCR/>** runs the same models inside the
+browser. Drop a PDF or page images on it and get:
+
+- **text or hOCR**, with each page's image beside its text;
+- **a searchable PDF**: the original pages with an invisible text layer.
+  Encrypted PDFs work if they open without a password; the PDF you get is not
+  encrypted;
+- **an e-book (EPUB, experimental)**: chapters, linked footnotes, quotations,
+  verse and pictures. The page takes you through the places it is unsure of,
+  and you can fix the rest on the page image: a line's role or text, footnotes
+  and their markers, pictures and captions, the contents, lines the OCR
+  missed, and the reading order of columns.
+
+Your files are not uploaded: the page downloads the models (about 17 MB, or
+31 MB to read on the graphics card) and does the work on your machine. It uses
+the graphics card through WebGPU when the browser offers it, otherwise the CPU,
+and takes about a second per page on a fast desktop computer. Your work is saved in the
+browser, so you can close the page and go on later. The page is in Persian, and
+has been tested in Chrome only. It uses no language model; for `--llm`, and for
+batches from the command line, install the package. To run the page yourself,
+see [web/README.md](web/README.md).
 
 ## Install
 
@@ -314,6 +340,28 @@ is PaddleOCR's (Apache-2.0); see [NOTICE](NOTICE).
 
 **وضعیت: پیش‌نمایش.** روی کتاب‌ها و اسناد چاپی فارسی خوب کار می‌کند. محدودیت‌ها
 را پایین‌تر ببینید. بازخورد همراه با صفحهٔ نمونه بسیار ارزشمند است.
+
+### در مرورگر، بدون نصب
+
+**<https://givia.github.io/ParisaOCR/>** همین مدل‌ها را داخل مرورگر اجرا می‌کند. PDF یا
+تصویر صفحه‌ها را روی آن رها کنید و یکی از این‌ها را بگیرید:
+
+- **متن یا hOCR**، با تصویر هر صفحه کنار متنش؛
+- **PDF جست‌وجوپذیر**: همان صفحه‌ها با یک لایهٔ متن نامرئی. PDF رمزداری که بدون رمز عبور
+  باز می‌شود هم پذیرفته است و خروجی آن رمز ندارد؛
+- **کتاب الکترونیکی (EPUB، آزمایشی)**: با فصل‌ها، پانویس‌های پیونددار، نقل‌قول‌ها، شعر و
+  تصویرها. صفحه جاهای مشکوک را یکی‌یکی نشان می‌دهد و بقیه را هم می‌توانید روی تصویر صفحه
+  درست کنید: نقش یا متن هر سطر، پانویس‌ها و نشانه‌هایشان، تصویرها و زیرنویسشان، فهرست،
+  سطرهایی که خوانده نشده‌اند و ترتیب خواندن ستون‌ها.
+
+فایل‌هایتان جایی فرستاده نمی‌شوند: صفحه مدل‌ها را دریافت می‌کند (حدود ۱۷ مگابایت، یا ۳۱
+مگابایت برای خواندن با کارت گرافیک) و کار روی رایانهٔ خودتان انجام می‌شود. اگر مرورگر
+WebGPU داشته باشد با کارت گرافیک می‌خواند، وگرنه با CPU؛ روی یک رایانهٔ رومیزی سریع هر
+صفحه حدود یک ثانیه طول می‌کشد. کارتان در مرورگر ذخیره می‌شود و می‌توانید بعداً ادامه دهید.
+این صفحه فقط در Chrome آزمایش شده است و از مدل زبانی استفاده نمی‌کند؛ برای `--llm` و کار با
+خط فرمان، بسته را نصب کنید.
+
+### روی رایانه
 
 نصب:
 

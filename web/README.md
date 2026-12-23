@@ -40,6 +40,17 @@ pdf-lib reads no encrypted files either: pdfcrypt.js decrypts those that open wi
 AES-128, AES-256), and the PDF written is not encrypted, as in Python; one that wants a password is
 refused with a message.
 
+## EPUB mode
+
+js/ebook/ is the converter of `parisaocr/ebook/` in JavaScript, run in its own worker
+(ebook-worker.js); book.js is the correcting of a book on its page images, store.js keeps the work in
+the browser, ux.js has the help and the bug report. The port gives the same EPUB, byte for byte, as Python on the
+books it was compared on (see js/ebook/PORTING.md), with the rules of js/ebook/rules.js turned off:
+those exist only here, are all on in the page, and `node web/test/ebook/rules.mjs` tests them. No
+language model is used.
+
+## Reading: GPU or CPU
+
 The models load in a worker (worker.js). With a WebGPU adapter that is a real GPU (not a software
 fallback) both run on it, the recognizer as `parisaocr-fa-0.2.gpu.onnx`: the bundled 8-bit model
 with its quantization removed by build.py, the same weights in float, because WebGPU runs 8-bit
