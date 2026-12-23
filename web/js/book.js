@@ -73,6 +73,7 @@ const S = {
   tab: 'preview',
   cut: false, // waiting for a click where the footnotes begin
   /** @type {number | 'crop' | null} */ pic: null, // the picture picked on the page: its index, or a picture page's crop
+  order: false, // boxes drawn now put the page's parts in reading order
   drawPic: false, // waiting for a box drawn round a part of the page that is a picture
   /** @type {number | null} */ capFor: null, // the picture whose caption lines are being picked
   /** @type {number | null} */ tbl: null, // the picked table the converter found
@@ -204,7 +205,7 @@ export function reset() {
   clearTimeout(timer);
   timer = 0;
   lastStart = lastSeconds = 0;
-  Object.assign(S, { view: null, key: '', sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, capFor: null, tbl: null, stale: false });
+  Object.assign(S, { view: null, key: '', sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, order: false, capFor: null, tbl: null, stale: false });
   for (const url of cut.values()) URL.revokeObjectURL(url);
   cut.clear();
   worker.postMessage({ type: 'reset' });
@@ -338,7 +339,7 @@ function pinned(decided, edits) {
 }
 
 const NAME_OF_FIELD = /** @type {Record<string, string>} */ ({ x: 'متن خط عوض شد', n: 'شماره‌ی پانویس عوض شد', m: 'نشانه‌ی پانویس عوض شد', l: 'سطح عنوان عوض شد', p: 'آغاز بند عوض شد',
-  type: 'نوع صفحه عوض شد', pn: 'شماره‌ی چاپی صفحه عوض شد', figures: 'تصویرهای صفحه عوض شد', captions: 'زیرنویس تصویر عوض شد', crop: 'برش تصویر عوض شد', rotate: 'تصویر چرخید', untables: 'جدول برداشته شد' });
+  type: 'نوع صفحه عوض شد', pn: 'شماره‌ی چاپی صفحه عوض شد', figures: 'تصویرهای صفحه عوض شد', captions: 'زیرنویس تصویر عوض شد', crop: 'برش تصویر عوض شد', rotate: 'تصویر چرخید', untables: 'جدول برداشته شد', blocks: 'ترتیب خواندن عوض شد', keep: 'این صفحه در کتاب می‌آید' });
 let toastTimer = 0;
 /** Say what EDITS did, with a way back: a key pressed by mistake must not pass unseen. @param {any} edits */
 function toast(edits) {
@@ -428,14 +429,17 @@ export function draw() {
   drawTables(p, d, layer);
   drawPics(p, d, layer);
   drawCaptions(p, d, layer);
+  drawOrder(p, d, layer);
   if (S.linking) drawWords(p, d, layer);
   const hint = $('#hint');
-  hint.hidden = !S.linking && !S.cut && !S.drawPic && S.capFor === null;
+  hint.hidden = !S.linking && !S.cut && !S.drawPic && !S.order && S.capFor === null;
   hint.textContent = S.linking ? `روی واژه‌ای از متن بزنید که نشانه‌ی پانویس ${fa.format(S.linking.num)} بعد از آن می‌آید. Esc: لغو`
     : S.cut ? 'روی تصویر، جایی را بزنید که پانویس‌ها از آن شروع می‌شوند. Esc: لغو'
     : S.capFor !== null ? 'روی خط(های) زیرنویس این تصویر بزنید؛ زدن دوباره پیوندش را برمی‌دارد. Esc یا Enter: پایان'
+    : S.order ? 'دور هر ستون یا تکه کادر بکشید، به ترتیبی که خوانده می‌شود. Esc: پایان'
     : S.drawPic ? (d.kind === 'figure' ? 'دور بخشی از صفحه که تصویر است کادر بکشید (برش تصویر). Esc: لغو' : 'دور بخشی از صفحه که باید تصویر شود کادر بکشید. خط‌های درون کادر جزو تصویر می‌شوند. Esc: لغو') : '';
   $('#book-pic').classList.toggle('on', S.drawPic);
+  $('#book-order').classList.toggle('on', S.order);
   placePop(p, d);
   renderCard();
 }
@@ -761,6 +765,39 @@ function drawCaptions(p, d, layer) {
   });
 }
 
+/** The parts of the page in reading order, as the person drew them. @param {any} p @param {any} d @returns {number[][]} */
+const blocksOf = (p, d) => setOf(p, 'blocks') ?? [];
+
+/** @param {any} p @param {any} d @param {SVGSVGElement} layer */
+function drawOrder(p, d, layer) {
+  const size = p.height / 30;
+  blocksOf(p, d).forEach(([x0, y0, x1, y1], k) => {
+    const r = document.createElementNS(SVG, 'rect');
+    r.setAttribute('x', String(x0)); r.setAttribute('y', String(y0));
+    r.setAttribute('width', String(x1 - x0)); r.setAttribute('height', String(y1 - y0));
+    r.setAttribute('class', `order${S.order ? ' on' : ''}`);
+    const t = document.createElementNS(SVG, 'text');
+    t.setAttribute('x', String(x1 - size * 0.6)); t.setAttribute('y', String(y0 + size));
+    t.setAttribute('class', 'order-tag');
+    t.style.fontSize = `${size}px`;
+    t.textContent = fa.format(k + 1);
+    layer.append(r, t);
+  });
+}
+
+/** The menu while the reading order is drawn. @param {any} p @param {any} d */
+function orderPop(p, d) {
+  const pop = $('#pop'), n = blocksOf(p, d).length;
+  pop.dataset.rows = '';
+  pop.innerHTML = `<div class="row"><b>ترتیب خواندن</b><span class="muted">کادر ۱ اول خوانده می‌شود، بعد کادر ۲ و… در صفحه‌ی دوستونه، اول ستون راست را بکشید. خط‌های بیرون کادرها اگر بالای همه باشند پیش از آن‌ها می‌آیند، وگرنه بعد از آن‌ها.</span></div>`
+    + `<div class="row">${n ? '<button id="order-last">حذف کادر آخر</button><button id="order-none">بدون کادر</button>' : ''}<button id="order-done" class="primary">پایان</button></div>`;
+  pop.hidden = false;
+  const set = (/** @type {number[][] | null} */ list) => edit(p, { page: { blocks: list?.length ? list : null } });
+  pop.querySelector('#order-last')?.addEventListener('click', () => set(blocksOf(p, d).slice(0, -1)));
+  pop.querySelector('#order-none')?.addEventListener('click', () => set(null));
+  pop.querySelector('#order-done')?.addEventListener('click', () => { S.order = false; draw(); });
+}
+
 /** The menu of the picked picture. @param {any} p @param {any} d */
 function picPop(p, d) {
   const pop = $('#pop');
@@ -842,6 +879,7 @@ function removeMark(row, i) {
 /** @param {any} p @param {any} d */
 function placePop(p, d) {
   const pop = $('#pop');
+  if (S.order) { orderPop(p, d); return; }
   if (S.pic !== null && !S.drawPic) { picPop(p, d); return; }
   if (S.tbl !== null && !S.drawPic) { tablePop(p, d); return; }
   if (!S.sel.length || S.cut) { pop.hidden = true; return; }
@@ -1454,6 +1492,7 @@ export function pageShown() {
   S.pic = null;
   S.tbl = null;
   S.drawPic = false;
+  S.order = false;
   S.capFor = null;
   draw();
   renderPreview();
@@ -1497,7 +1536,7 @@ export function init(h) {
     if (!now) return;
     const t = /** @type {SVGElement} */ (e.target);
     const [x, y] = at(e);
-    if (t.dataset?.tbl && !S.drawPic && S.capFor === null) { // a table the converter found
+    if (t.dataset?.tbl && !S.drawPic && !S.order && S.capFor === null) { // a table the converter found
       e.preventDefault();
       e.stopImmediatePropagation();
       picDone = true;
@@ -1506,12 +1545,13 @@ export function init(h) {
       return;
     }
     if (S.tbl !== null) { S.tbl = null; draw(); }
-    if (S.drawPic || t.dataset?.pic) {
+    const fresh = S.drawPic || S.order; // a new box, whatever lies under the pointer
+    if (fresh || t.dataset?.pic) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      const k = S.drawPic ? null : t.dataset.pic === 'crop' ? 'crop' : Number(t.dataset.pic);
+      const k = fresh ? null : t.dataset.pic === 'crop' ? 'crop' : Number(t.dataset.pic);
       const box = k === null ? [x, y, x, y] : [...(picBoxes(now.p, now.d).find(([j]) => j === k)?.[1] ?? [x, y, x, y])];
-      pic = { k, part: S.drawPic ? 'se' : t.dataset.part ?? 'move', x, y, box, now: [...box], el: null, moved: false };
+      pic = { k, part: fresh ? 'se' : t.dataset.part ?? 'move', x, y, box, now: [...box], el: null, moved: false };
       if (k !== null && S.pic !== k) { S.pic = k; S.sel = []; draw(); }
       return;
     }
@@ -1548,6 +1588,7 @@ export function init(h) {
     if (!now || !done.moved) { draw(); return; }
     const [x0, y0, x1, y1] = done.now;
     if (x1 - x0 < 10 || y1 - y0 < 10) { draw(); return; } // a click, not a box
+    if (S.order) { edit(now.p, { page: { blocks: [...blocksOf(now.p, now.d), done.now.map(Math.round)] } }); return; }
     setPic(now.p, now.d, done.k, done.now);
   }, true);
   layer.addEventListener('mousedown', (e) => {
@@ -1619,8 +1660,9 @@ export function init(h) {
   $('#help-roles').innerHTML = ROLES.slice(0, 13).map(([r, name, k]) => `<span class="r-${r}"><kbd>${k}</kbd> ${name}</span>`).join('');
   $('#book-undo').onclick = undo;
   $('#book-bare').onclick = bare;
-  $('#book-pic').onclick = () => { S.drawPic = !S.drawPic; S.sel = []; S.pic = null; draw(); };
-  $('#book-cut').onclick = () => { S.cut = !S.cut; S.sel = []; $('#book-cut').classList.toggle('on', S.cut); document.body.classList.toggle('cutting', S.cut); draw(); };
+  $('#book-order').onclick = () => { S.order = !S.order; S.drawPic = false; S.cut = false; S.linking = null; S.sel = []; S.pic = null; S.tbl = null; draw(); };
+  $('#book-pic').onclick = () => { S.drawPic = !S.drawPic; S.order = false; S.sel = []; S.pic = null; draw(); };
+  $('#book-cut').onclick = () => { S.cut = !S.cut; S.order = false; S.sel = []; $('#book-cut').classList.toggle('on', S.cut); document.body.classList.toggle('cutting', S.cut); draw(); };
   $('#book-revert').onclick = () => {
     const p = host.current();
     if (!p || !S.corrections.pages[p.index]) return;
@@ -1653,8 +1695,8 @@ export function init(h) {
     if (typing) target.blur();
     if (key === 'm') { bare(); return; }
     if (S.capFor !== null && (key === 'Escape' || key === 'Enter')) { S.capFor = null; draw(); return; }
-    if (key === 'Escape') { S.sel = []; S.linking = null; S.cut = false; S.pic = null; S.tbl = null; S.drawPic = false; $('#book-cut').classList.remove('on'); draw(); return; }
-    if (key === 'g') { S.drawPic = !S.drawPic; S.sel = []; S.pic = null; draw(); return; }
+    if (key === 'Escape') { S.sel = []; S.linking = null; S.cut = false; S.pic = null; S.tbl = null; S.drawPic = false; S.order = false; $('#book-cut').classList.remove('on'); draw(); return; }
+    if (key === 'g') { S.drawPic = !S.drawPic; S.order = false; S.sel = []; S.pic = null; draw(); return; }
     if ((key === 'Delete' || key === 'Backspace') && S.tbl !== null) {
       const now = decidedNow();
       if (now) { e.preventDefault(); untable(now.p, now.d, S.tbl, false); }

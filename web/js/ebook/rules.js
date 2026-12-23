@@ -5,11 +5,14 @@
 // - star: a page's only unlinked note and its only marker without a note belong together ("*" read as "۵" or "۳").
 // - tables: vertical rules make a table only where horizontal rules join them; otherwise they are part of a
 //   drawing, which becomes a picture, or the black edge of the scan, which is nothing.
+// - body: two pages in a row of running text before any chapter begin the body (a few pages from the middle of a book
+//   are not its title pages).
+// - untitled: a chapter without a title has no empty heading, and the contents call it by the book's title.
 
 import { median } from './py.js';
 import { DIGITS } from './textutil.js';
 
-export const RULES = { underline: true, star: true, tables: true };
+export const RULES = { underline: true, star: true, tables: true, body: true, untitled: true };
 
 const NOTE_START = new RegExp(`^[\\s\\-–.(\\[«]*[${DIGITS}*٭✽✱]`, 'u');
 const mid = (/** @type {any} */ l) => (l.bbox[1] + l.bbox[3]) / 2;

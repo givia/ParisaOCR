@@ -26,6 +26,7 @@
 
 import { make } from './graph.js';
 import { RULES } from './rules.js';
+import { metrics } from './layout.js';
 import * as labels from './labels.js';
 import * as marksMod from './marks.js';
 import { splitNotes } from './notes.js';
@@ -952,6 +953,31 @@ export class Assembler {
     return es.length ? Math.max(...es.map((e) => similar(text, e.title))) : 0.0;
   }
 
+  /**
+   * A page whose parts a person put in reading order (columns): each part is read as a page of its own, a paragraph
+   * going on from one to the next. What lies in no part is read before them if it stands above them all, else after.
+   * @param {any} L @param {number} n @param {any[]} lines
+   */
+  blocksPage(L, n, lines) {
+    const boxes = /** @type {number[][]} */ (L.blocks), top = Math.min(...boxes.map((b) => b[1]));
+    const partOf = (/** @type {number[]} */ b) => {
+      const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2;
+      const k = boxes.findIndex((o) => o[0] <= x && x <= o[2] && o[1] <= y && y <= o[3]);
+      return k >= 0 ? k + 1 : y < top ? 0 : boxes.length + 1;
+    };
+    for (let k = 0; k <= boxes.length + 1; k++) {
+      const mine = lines.filter((l) => partOf(l.bbox) === k), regions = L.regions.filter((/** @type {any} */ r) => partOf(r.bbox) === k);
+      if (!mine.length && !regions.length) continue;
+      const part = { ...L, regions };
+      if (k > 0 && k <= boxes.length && mine.length) { // its own margins and pitch
+        const own = { ...L, body: sorted(mine, y0) };
+        metrics(own);
+        [part.left, part.right, part.lh, part.pitch] = [own.left, own.right, own.lh, own.pitch];
+      }
+      this.textPage(part, n, mine);
+    }
+  }
+
   // -- a text page --
   /** @param {any} L @param {number} n @param {any[]} lines */
   textPage(L, n, lines) {
@@ -1550,7 +1576,7 @@ export class Assembler {
         this.add(Block('lines', [], false, { rows: rows(all).map((r) => unmark(r.map((l) => l.text).join(' '))) }));
         continue;
       }
-      this.textPage(L, n, lines);
+      if (L.blocks) this.blocksPage(L, n, lines); else this.textPage(L, n, lines);
       this.linkLeftovers(n);
     }
     this.closePara();
@@ -2057,6 +2083,27 @@ function bodyStart(out, aligned, contents, byN) {
   return out;
 }
 
+/** Whether a page is running text: many lines, most of them the full width of a wide block. @param {any} L */
+function runningText(L) {
+  if (L.kind !== 'text' || L.body.length < 8 || width(L) < 0.5 * L.page.width) return false;
+  const full = L.body.filter((/** @type {any} */ l) => l.conf >= 85 && lw(l) > 0.85 * width(L)).length;
+  return full >= 0.6 * L.body.length;
+}
+
+/**
+ * Pages of running text before the first chapter found (or with none found: a part of a book) are no title pages:
+ * the body begins with the first two of them in a row. @param {Map<number, any>} starts @param {[any, number][]} pages
+ */
+function bodyFromText(starts, pages) {
+  const k = pages.findIndex(([L], i) => runningText(L) && (i + 1 >= pages.length || runningText(pages[i + 1][0])));
+  if (k < 0) return;
+  const [L, n] = pages[k];
+  if (pages.slice(0, k + 1).some(([, m]) => ['chapter', 'part'].includes(starts.get(m)?.kind))) return;
+  const s = starts.get(n);
+  if (s) s.kind = 'chapter';
+  else starts.set(n, chapterStart({ title: '', title_lines: [], bylines: [], rest: L.body }));
+}
+
 /**
  * The book's paragraph indent as a share of the text width: the most common right indent of a line that follows a
  * line ending short (4% when the book shows too few). @param {[any, number][]} pages
@@ -2150,6 +2197,7 @@ export function build(ordered, marks = null, coverPage = null) {
   const mine = pages.filter(([L]) => L.page.title_changed && !L.labelled);
   for (const [, n] of mine) starts.delete(n);
   if (mine.length) for (const [n, st] of labels.humanOpenings(mine)) starts.set(n, st);
+  if (RULES.body) bodyFromText(starts, pages);
   const auto = marksMod.snapshot(starts, pages);
   if (marks && marks.reviewed) starts = marksMod.apply(marks, pages, starts);
 

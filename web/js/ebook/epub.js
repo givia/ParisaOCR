@@ -12,6 +12,7 @@
 // bytes instead of writing it; the page images are not kept in the browser, so pictures come from the
 // caller's `image(layout, box, rotate, name)`, and the font bytes from the caller too (fonts.js).
 
+import { RULES } from './rules.js';
 import { WS, strip } from './py.js';
 import { faNum } from './textutil.js';
 
@@ -299,7 +300,7 @@ class Writer {
     } else {
       const label = chapter.label ? `<span class="label">${esc(chapter.label)}</span> ` : '';
       const heading = chapter.heading?.length ? this.inline(chapter.heading, refs) : esc(chapter.title);
-      body.push(`<section epub:type="chapter" role="doc-chapter">\n<h1>${label}${heading}</h1>`);
+      body.push(`<section epub:type="chapter" role="doc-chapter">${label || heading || !RULES.untitled ? `\n<h1>${label}${heading}</h1>` : ''}`); // `rules.js`, untitled
       body.push(...await this.blocks(chapter, refs, sections));
       body.push(...this.notes(refs, chapter));
       body.push('</section>');
@@ -308,7 +309,7 @@ class Writer {
     const title = chapter.title || get(this.meta, 'title', '');
     this.files.set(this.href, utf8(XHTML({ lang: this.lang, title: esc(title), bodyAttrs: attrs, body: body.join('\n') })));
     if (chapter.kind !== 'front')
-      this.nav.push([chapter.title, this.href, sections, chapter.kind === 'part' ? chapter.title : chapter.part]);
+      this.nav.push([chapter.title || (RULES.untitled ? title || 'متن' : ''), this.href, sections, chapter.kind === 'part' ? chapter.title : chapter.part]);
     return this.href;
   }
 

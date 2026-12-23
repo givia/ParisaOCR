@@ -191,6 +191,8 @@ export function applyPages(layouts, reviewed) {
       const s = sorted(L.body, (/** @type {any} */ l) => [l.bbox[1], -l.bbox[2]]);
       L.body.splice(0, L.body.length, ...s);
     }
+    const blocks = page.get('blocks') ?? null; // the parts of the page in the order they are read (the port's own field)
+    if (L.kind === 'text' && Array.isArray(blocks) && blocks.length) L.blocks = blocks.map((/** @type {any} */ b) => b.map(pyInt));
     const tables = page.get('tables') ?? null;
     if (tables === 'image' || tables === 'html') L.table_mode = tables;
     if (truthy(page.get('keep'))) L.keep_by_hand = true; // `order` keeps it in the book
