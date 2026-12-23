@@ -49,6 +49,12 @@ books it was compared on (see js/ebook/PORTING.md), with the rules of js/ebook/r
 those exist only here, are all on in the page, and `node web/test/ebook/rules.mjs` tests them. No
 language model is used.
 
+A person's corrections must survive every later version of the page. They are kept in IndexedDB
+(edits.js), with copies put aside before anything replaces them, and are moved to the page as it is
+read now if it is read again at another size (review.js `fit`). `node web/test/edits.mjs` applies the
+files of web/test/edits/, corrections as each version wrote them: add a file there with every new
+kind of correction, and never change one. The rules for new fields are at the top of js/ebook/review.js.
+
 ## Reading: GPU or CPU
 
 The models load in a worker (worker.js). With a WebGPU adapter that is a real GPU (not a software

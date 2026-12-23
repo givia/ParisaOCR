@@ -14,6 +14,7 @@
 // built again a moment later.
 
 import * as review from './ebook/review.js';
+import * as shelf from './edits.js';
 import { markNumber } from './ebook/notenum.js';
 import { latinKey } from './ux.js';
 
@@ -40,6 +41,7 @@ const KIND_TEXT = /** @type {Record<string, (x: any) => string>} */ ({
   marker: (x) => `نشانه‌ی «${x.detail.mark}» در متن پانویسی ندارد`,
   numbering: (x) => `شماره‌ی پانویس ${x.detail.missing.map((/** @type {number} */ k) => fa.format(k)).join('، ')} در این صفحه نیست`,
   contents: (x) => `«${x.text}» در فهرست هست ولی فصلی با این عنوان پیدا نشد`,
+  unfound: (/** @type {any} */ x) => `این خط را پیش‌تر اصلاح کرده بودید، ولی پس از خواندن دوباره‌ی صفحه پیدا نشد؛ اگر لازم است دوباره اصلاحش کنید: «${x.text}»`,
   dropped: () => 'این خط بد خوانده شده و از کتاب جا مانده: متنش را درست کنید و «متن کتاب است» را بزنید',
   left: (x) => (x.detail.took ? `این صفحه در کتاب نیامده، چون نسخه‌ی دوم صفحه‌ی ${fa.format(x.detail.took[0])} دانسته شد` : 'این صفحه در کتاب نیامده'),
 });
@@ -62,7 +64,12 @@ const S = {
   on: false,
   /** @type {any} */ view: null, // the last build's view (ebook-worker.js `view`)
   corrections: review.empty(),
-  key: '', // where the corrections are kept in localStorage
+  key: '', // the name the corrections are kept by (edits.js)
+  /** @type {Promise<void> | null} */ loading: null, // they are being fetched
+  /** How they are kept. rev: the revision last read or written; dirty: changes not written yet; blocked: why nothing is
+   * written over them; aside: the time of the copy that gets this tab's changes instead; first: nothing changed in this visit yet
+   * @type {{ key: string, rev: number, dirty: boolean, running: boolean, blocked: '' | 'newer' | 'tab' | 'load', aside?: number, before: string | null, fitted: boolean }} */
+  kept: { key: '', rev: 0, dirty: false, running: false, blocked: '', before: null, fitted: false },
   building: false, again: false, stale: false,
   /** @type {number[]} */ sel: [],
   /** @type {any} */ linking: null, // a note being tied to its marker: {num}
@@ -181,6 +188,7 @@ const sentAdded = new Map();
 /** Page P's rows: the OCR's, then the lines the person added (the converter told, if they changed). @param {any} p */
 function syncAdded(p) {
   if (!p.result?.records) return;
+  fitPage(p);
   const added = addedOf(p), key = JSON.stringify(added);
   if (key === (sentAdded.get(p.index) ?? '[]')) return;
   p.read ??= p.result.records; // what the reader gave; the page as kept in the browser stays that
@@ -188,11 +196,29 @@ function syncAdded(p) {
   addPage(p);
 }
 
+/** Move page P's corrections to the page as it is read now, if they were made on another reading of it. @param {any} p */
+function fitPage(p) {
+  const stored = S.corrections.pages[p.index];
+  if (!stored || !p.width) return;
+  const to = review.fit(stored, [p.width, p.height], p.read ?? p.result.records);
+  if (!to) return;
+  const kept = S.kept;
+  if (!kept.fitted && kept.key) { // the first page moved in this visit: all as they were are put aside
+    kept.fitted = true;
+    shelf.backup(kept.key, review.clone(S.corrections), 'fit').catch(() => {});
+  }
+  S.corrections.pages[p.index] = to.page;
+  const names = [...S.ignored].filter((id) => id.startsWith(`dropped:${p.index}:`)); // these go by row numbers too
+  for (const id of names) S.ignored.delete(id);
+  for (const id of names) { const row = to.rows[Number(id.split(':')[2])]; if (row !== undefined) S.ignored.add(`dropped:${p.index}:${row}`); }
+  keep();
+}
+
 /** A page read: what the converter keeps of it. @param {any} p */
 export function addPage(p) {
   const r = p.result;
   if (!r?.ink) return;
-  sentAdded.set(p.index, JSON.stringify(addedOf(p)));
+  sentAdded.set(p.index, JSON.stringify(p.read ? r.records.slice(p.read.length) : [])); // `syncAdded` adds the rest
   worker.postMessage({ type: 'page', index: p.index, id: p.name, width: p.width, height: p.height, records: r.records, ink: r.ink, notenum: r.notenum ?? {} });
   if (S.on) soon();
 }
@@ -224,7 +250,7 @@ export function reset() {
   clearTimeout(timer);
   timer = 0;
   lastStart = lastSeconds = 0;
-  Object.assign(S, { view: null, key: '', sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, addLine: false, gap: null, order: false, capFor: null, tbl: null, stale: false });
+  Object.assign(S, { view: null, key: '', loading: null, corrections: review.empty(), ignored: new Set(), sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, addLine: false, gap: null, order: false, capFor: null, tbl: null, stale: false });
   for (const url of cut.values()) URL.revokeObjectURL(url);
   cut.clear();
   sentAdded.clear();
@@ -238,7 +264,12 @@ export function reset() {
 
 async function rebuild() {
   if (S.building) { S.again = true; return; }
-  const gen = S.gen, edits = S.edits;
+  const gen = S.gen;
+  S.building = true;
+  await loadCorrections();
+  S.building = false;
+  if (gen !== S.gen) { S.again = false; if (S.on) soon(); return; } // another book was opened meanwhile
+  const changes = S.edits;
   const read = host.docs.flatMap((d) => d.pages).filter((p) => p.status === 'done' && p.result?.ink);
   if (!read.length) return;
   for (const p of read) syncAdded(p); // corrections loaded, or taken back
@@ -257,7 +288,7 @@ async function rebuild() {
       if (p && S.view.pages[pdf]) overlay(p, S.view.pages[pdf]);
     }
     const was = S.stale;
-    S.stale = edits !== S.edits; // changed since this build began: the next one has it
+    S.stale = changes !== S.edits; // changed since this build began: the next one has it
     // pages read meanwhile rebuild the book every few seconds: this page is drawn again only if it changed, so
     // that its menu does not move under the pointer
     if (was !== S.stale || cur !== host.current()?.index || old !== JSON.stringify(S.view.pages[cur] ?? null)) draw();
@@ -295,22 +326,143 @@ function storageKey() {
   return d ? `parisaocr-book:${d.name}:${d.file.size}` : '';
 }
 
+/** The open book's corrections, fetched once. */
 function loadCorrections() {
   const key = storageKey();
-  if (key === S.key) return;
+  if (key === S.key) return S.loading ?? Promise.resolve();
   S.key = key;
   S.corrections = review.empty();
-  try {
-    const saved = key && localStorage.getItem(key);
-    if (saved) S.corrections = { ...review.empty(), ...JSON.parse(saved) };
-  } catch { /* none kept */ }
-  S.ignored = new Set(S.corrections.ignored ?? []);
+  S.ignored = new Set();
+  const kept = S.kept = { key, rev: 0, dirty: false, running: false, blocked: '', before: null, fitted: false };
+  const loading = S.loading = (async () => {
+    if (!key) return;
+    try {
+      const { data, rev } = await shelf.load(key);
+      if (S.kept !== kept) return;
+      kept.rev = rev;
+      take(data ? review.checked(data) : review.empty());
+      if (data && review.newer(data)) kept.blocked = 'newer';
+    } catch (e) {
+      console.warn('corrections not read:', e);
+      if (S.kept === kept) kept.blocked = 'load'; // whatever is there is not written over
+    }
+    showKept();
+  })();
+  return loading;
 }
 
+/** DATA are the corrections now. @param {any} data */
+function take(data) {
+  S.corrections = data;
+  S.ignored = new Set(data.ignored);
+  const n = Object.keys(data.pages).length || data.history.length || data.ignored.length || Object.keys(data.book).length;
+  S.kept.before = n ? JSON.stringify(data) : null; // as they were before this visit's first change
+  $('#book-undo').toggleAttribute('disabled', !data.history.length);
+}
+
+/** Keep the corrections: something in them changed. */
 function keep() {
   S.corrections.ignored = [...S.ignored];
-  try { if (S.key) localStorage.setItem(S.key, JSON.stringify(S.corrections)); } catch { /* storage full: kept for this visit */ }
   $('#book-undo').toggleAttribute('disabled', !S.corrections.history.length);
+  if (!S.kept.key) return;
+  S.kept.dirty = true;
+  write(S.kept, S.corrections);
+}
+
+/** @param {typeof S.kept} kept @param {any} data */
+async function write(kept, data) {
+  if (kept.running) return; // it goes round again
+  kept.running = true;
+  try {
+    while (kept.dirty) {
+      kept.dirty = false;
+      if (S.kept === kept) data = S.corrections;
+      if (kept.before) {
+        const before = JSON.parse(kept.before);
+        kept.before = null;
+        await shelf.backup(kept.key, before, 'visit');
+        navigator.storage?.persist?.().catch(() => {}); // the browser is asked not to clear them when short of space
+      }
+      if (!kept.blocked) {
+        const rev = await shelf.save(kept.key, data, kept.rev);
+        if (rev === null) kept.blocked = 'tab'; else kept.rev = rev;
+      }
+      if (kept.blocked) kept.aside = await shelf.backup(kept.key, data, 'tab', kept.aside);
+    }
+    if (S.kept === kept) showKept();
+  } catch (e) {
+    console.warn('corrections not kept:', e);
+    kept.dirty = true; // the next change tries again
+    if (S.kept === kept) showKept('اصلاحات در مرورگر ذخیره نشد (شاید جا نمانده باشد). تا این صفحه را نبسته‌اید آن‌ها را در فایل ذخیره کنید.');
+  } finally { kept.running = false; }
+}
+
+/** Say it as long as the corrections are not being kept as they should. @param {string} [problem] */
+function showKept(problem) {
+  const text = problem ?? { '': '',
+    newer: 'اصلاحات این کتاب را نسخه‌ی تازه‌تری از برنامه نوشته است. صفحه را تازه کنید (Ctrl+Shift+R)؛ تا آن وقت تغییرهای شما جدا نگه داشته می‌شود، در «نسخه‌های قبلی اصلاحات».',
+    tab: 'این کتاب در زبانه‌ی دیگری هم اصلاح شده است. تغییرهای این زبانه جدا نگه داشته می‌شود، در «نسخه‌های قبلی اصلاحات». برای دیدن آخرین اصلاحات صفحه را تازه کنید.',
+    load: 'اصلاحات پیشین این کتاب خوانده نشد. روی آن‌ها چیزی نوشته نمی‌شود؛ صفحه را تازه کنید.' }[S.kept.blocked];
+  $('#unsaved').hidden = !text || !S.on;
+  $('#unsaved-text').textContent = text;
+}
+
+/** Other corrections take the place of these, which are put aside. @param {any} data @param {'load' | 'restore'} why */
+async function replaceCorrections(data, why) {
+  const kept = S.kept, now = JSON.parse(JSON.stringify({ ...S.corrections, ignored: [...S.ignored] }));
+  await shelf.backup(kept.key, now, why);
+  if (S.kept !== kept) return;
+  take(review.checked(data));
+  kept.before = null; // the copy just made is it
+  kept.fitted = false;
+  S.edits += 1;
+  S.stale = true;
+  S.sel = [];
+  S.issueAt = null;
+  keep();
+  later(10);
+}
+
+/** Back in this tab: what another tab saved meanwhile is taken, if nothing here waits to be kept. */
+async function catchUp() {
+  const kept = S.kept;
+  if (!S.on || !kept.key || kept.dirty || kept.running || kept.blocked || S.adding) return;
+  await S.loading;
+  const changes = S.edits;
+  if (await shelf.revision(kept.key).catch(() => kept.rev) === kept.rev) return;
+  const { data, rev } = await shelf.load(kept.key);
+  if (S.kept !== kept || changes !== S.edits || kept.dirty || kept.running || !data) return;
+  kept.rev = rev;
+  take(review.checked(data));
+  if (review.newer(data)) kept.blocked = 'newer';
+  showKept();
+  S.edits += 1;
+  S.stale = true;
+  S.sel = [];
+  later(10);
+}
+
+const WHY = /** @type {Record<string, string>} */ ({ visit: 'هنگام باز کردن کتاب', load: 'پیش از بارگذاری فایل', restore: 'پیش از برگشت به نسخه‌ای دیگر', fit: 'پیش از خواندن دوباره‌ی صفحه‌ها', tab: 'از زبانه‌ای دیگر' });
+/** The copies put aside, to go back to one. */
+async function openBackups() {
+  if (!S.kept.key) return;
+  const box = /** @type {HTMLDialogElement} */ ($('#backups-box')), list = $('#backups-list');
+  const all = await shelf.backups(S.kept.key).catch(() => []);
+  list.replaceChildren(...all.map((b) => {
+    const row = document.createElement('div'), what = document.createElement('span'), back = document.createElement('button');
+    row.className = 'row';
+    what.textContent = `${new Date(b.when).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' })}، ${WHY[b.why] ?? ''}: ${fa.format(Object.keys(b.data?.pages ?? {}).length)} صفحه‌ی اصلاح‌شده`;
+    back.type = 'button';
+    back.textContent = 'برگشت به این';
+    back.onclick = async () => {
+      box.close();
+      try { await replaceCorrections(b.data, 'restore'); host.status('اصلاحات به آن نسخه برگشت. آنچه پیش از این داشتید هم در همین فهرست هست.'); } catch (e) { host.status(`برنگشت: ${e instanceof Error ? e.message : e}`, true); }
+    };
+    row.append(what, back);
+    return row;
+  }));
+  if (!all.length) list.textContent = 'هنوز نسخه‌ای نیست. هر بار که کتابی را باز کنید و تغییر دهید، نسخه‌ی پیش از تغییر این‌جا می‌ماند.';
+  box.showModal();
 }
 
 /** {row: {bbox, text}} of a page's OCR. @param {any} p */
@@ -380,7 +532,7 @@ function edit(p, edits) {
   S.edits += 1;
   toast(edits);
   edits = pinned(decided, edits);
-  review.editPage(S.corrections, p.index, decided, rowsOf(p), edits);
+  review.editPage(S.corrections, p.index, decided, rowsOf(p), edits, [p.width, p.height]);
   overlay(p, decided); // shown at once on the page, before the book is built again
   S.stale = true;
   keep();
@@ -1314,7 +1466,10 @@ async function showPictures(frame, token) {
 function openIssues() {
   // a line the person left out themselves is no question
   const mine = (/** @type {any} */ x) => x.kind === 'dropped' && S.corrections.pages[x.pdf]?.lines.find((/** @type {any} */ l) => l.i === x.detail.row)?.h?.includes('r');
-  return (S.view?.issues ?? []).filter((/** @type {any} */ x) => !S.ignored.has(x.id) && !mine(x));
+  // changes whose line is no longer found on the page read again
+  const lost = Object.entries(S.view ? S.corrections.pages : {}).flatMap(([pdf, c]) => (pageOf(Number(pdf)) ? c.unfound ?? [] : []).map((/** @type {any} */ it) => (
+    { id: `unfound:${pdf}:${it.b}:${it.o}`, kind: 'unfound', group: 'lines', pdf: Number(pdf), text: it.x ?? it.o ?? '', detail: {} })));
+  return [...lost, ...(S.view?.issues ?? [])].filter((/** @type {any} */ x) => !S.ignored.has(x.id) && !mine(x));
 }
 
 const reading = () => host.docs.some((d) => d.pages.some((/** @type {any} */ p) => p.status === 'waiting' || p.status === 'reading'));
@@ -1550,9 +1705,9 @@ export function setMode(on) {
   $('#book-side').hidden = !on || !host.docs.length;
   if (on) {
     loadCorrections();
-    keep();
     if (!S.view) later(10);
   }
+  showKept();
   S.sel = [];
   renderIssues();
   draw();
@@ -1806,25 +1961,30 @@ export function init(h) {
   });
   $('#get-epub').onclick = () => { /** @type {HTMLDetailsElement} */ ($('#downloads')).open = false; saveEpub(); };
   $('#toast-undo').onclick = () => undo();
-  $('#save-corrections').onclick = () => {
+  const saveFile = async () => {
+    await loadCorrections();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(S.corrections, null, 1)], { type: 'application/json' }));
     a.download = `${host.docs[0]?.stem ?? 'book'}.review.json`;
     a.click();
   };
+  $('#save-corrections').onclick = $('#unsaved-save').onclick = saveFile;
+  $('#show-backups').onclick = () => { /** @type {HTMLDetailsElement} */ ($('#downloads')).open = false; openBackups(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(); });
+  window.addEventListener('beforeunload', (e) => { if (S.kept.dirty) e.preventDefault(); }); // not written, or could not be
   const loadIn = /** @type {HTMLInputElement} */ ($('#load-corrections'));
   loadIn.onchange = async () => {
     const f = loadIn.files?.[0];
     if (!f) return;
     try {
-      S.corrections = { ...review.empty(), ...JSON.parse(await f.text()) };
-      S.edits += 1;
-      S.stale = true;
-      S.ignored = new Set(S.corrections.ignored ?? []);
-      keep();
-      later(10);
-    } catch (e) { host.status(`فایل اصلاحات خوانده نشد: ${e instanceof Error ? e.message : e}`, true); }
-    loadIn.value = '';
+      const data = review.checked(JSON.parse(await f.text()));
+      if (review.newer(data)) throw new Error('نسخه‌ی تازه‌تری از برنامه آن را نوشته است؛ صفحه را تازه کنید');
+      await loadCorrections();
+      const { same, all } = review.likeness(data, (pdf) => { const q = pageOf(pdf); return q?.result?.records ? q.result.records.map((/** @type {any} */ r) => r.text) : null; });
+      if (all >= 10 && same < all * 0.2 && !confirm('خط‌های این فایل به این کتاب نمی‌خورد؛ شاید مال کتاب دیگری باشد. باز هم بارگذاری شود؟')) return;
+      await replaceCorrections(data, 'load');
+      host.status('اصلاحات بارگذاری شد. آنچه پیش از این داشتید در «نسخه‌های قبلی اصلاحات» ماند.');
+    } catch (e) { host.status(`فایل اصلاحات خوانده نشد: ${e instanceof Error ? e.message : e}`, true); } finally { loadIn.value = ''; }
   };
   /** @type {any} */ (window).parisaocrBook = S; // for tests
 }

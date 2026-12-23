@@ -38,6 +38,7 @@
       <button id="get-epub" class="book-only">EPUB</button>
       <button id="save-corrections" class="book-only">ذخیره‌ی اصلاحات (JSON)</button>
       <label class="button book-only"><input id="load-corrections" type="file" accept=".json,application/json">بارگذاری اصلاحات</label>
+      <button id="show-backups" class="book-only">نسخه‌های قبلی اصلاحات</button>
     </div>
   </details>
   <button id="report" title="گزارش اشکال (F1)">گزارش اشکال</button>
@@ -58,6 +59,7 @@
   <button id="book-bare" title="صفحه بی علامت‌ها (کلید m)">بی علامت</button>
   <button id="book-undo" disabled title="Ctrl+Z">واگرد</button>
 </div>
+<p id="unsaved" role="alert" hidden><span id="unsaved-text"></span> <button id="unsaved-save">ذخیره در فایل</button></p>
 <main id="work">
   <section id="start">
     <h2>از اسکن فارسی چه می‌خواهید بسازید؟</h2>
@@ -115,6 +117,14 @@
     <label>مترجم <input name="translator" dir="auto"></label>
     <p id="export-note"></p>
     <div class="row"><button id="export-go" class="primary" value="go">ساختن EPUB</button><button value="">بستن</button></div>
+  </form>
+</dialog>
+<dialog id="backups-box">
+  <form method="dialog">
+    <h2>نسخه‌های قبلی اصلاحات</h2>
+    <p class="muted">برگشت به هر نسخه، اصلاحات فعلی را پاک نمی‌کند؛ آن هم به همین فهرست افزوده می‌شود.</p>
+    <div id="backups-list"></div>
+    <div class="row"><button class="primary">بستن</button></div>
   </form>
 </dialog>
 <dialog id="help-box">

@@ -193,3 +193,10 @@ def test_searchable_pdf_from_an_encrypted_pdf(tmp_path, kind, objects):
     with pytest.raises(subprocess.CalledProcessError) as e:
         run(tmp_path, encrypted("locked.pdf", "secret"))
     assert "PasswordException" in e.value.stderr
+
+
+@pytest.mark.parametrize("script", ["edits.mjs", "ebook/rules.mjs"])
+def test_scripts(script):
+    """edits.mjs: a person's corrections, as every version of the page wrote them, still apply."""
+    out = subprocess.run(["node", str(WEB / "test" / script)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr

@@ -287,3 +287,8 @@ dialog kbd, #help-roles kbd { border: 1px solid var(--line); border-radius: 5px;
 #book-layer rect.gap { fill: rgba(200, 80, 0, .08); stroke: #c85000; stroke-width: 3; stroke-dasharray: 8 5; pointer-events: none; }
 #book-line.on { background: #c85000; color: #fff; border-color: #c85000; }
 #book-order.on { background: #6c3fc5; color: #fff; border-color: #6c3fc5; }
+
+#unsaved { margin: 0; padding: .45rem 1rem; background: #b3261e; color: #fff; font-size: .9rem; }
+#unsaved[hidden] { display: none; }
+#backups-list { display: flex; flex-direction: column; gap: .4rem; margin-bottom: .8rem; max-height: 50vh; overflow: auto; }
+#backups-list .row { justify-content: space-between; align-items: center; }
