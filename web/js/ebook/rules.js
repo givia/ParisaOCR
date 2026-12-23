@@ -10,16 +10,70 @@
 // - untitled: a chapter without a title has no empty heading, and the contents call it by the book's title.
 // - inset: six or more indented lines in a row are a quotation set in, not entries of a list
 //   with hanging indents, so the page is no bibliography.
+// - quotes: three or more lines in a row set in by the same width are a quotation, though they
+//   reach the left margin.
 
 import { median } from './py.js';
 import { DIGITS } from './textutil.js';
 
-export const RULES = { underline: true, star: true, tables: true, body: true, untitled: true, inset: true };
+export const RULES = { underline: true, star: true, tables: true, body: true, untitled: true, inset: true, quotes: true };
 
 /** Whether the indented lines (their places on the page) hold a long run without a break. @param {number[]} places */
 export function insetRun(places) {
   let run = 0;
   return places.some((p, i) => { run = i && p === places[i - 1] + 1 ? run + 1 : 1; return run >= 6; });
+}
+
+const ITEM_START = new RegExp(`^[\\s«"(\\[]*(?:[${DIGITS}]{1,3}|[آابپتجدهوزحطی]|الف)\\s*[-–.)\\]]|^\\s*[-–•●*■▪]`, 'u');
+
+/**
+ * The lines of quotations set in from the right only: runs of three or more lines whose right edges stand at one
+ * place inside the margin, and that are running text: most lines reach the run's left edge and go on in the next
+ * one. (The lines of a dialogue stand at a paragraph's indent too, but each ends where it ends, and so do verses.)
+ * Not the rest of a numbered or bulleted entry, whose first line stands further out, nor the first line of the
+ * paragraph after the quotation. LINES in reading order; L the page's layout.
+ * @param {any} L @param {any[]} lines @param {(l: any) => boolean} plain running Persian text, whose role is not set
+ * @returns {Set<any>}
+ */
+export function insetQuotes(L, lines, plain) {
+  const W = Math.max(1, L.right - L.left), out = new Set();
+  const ind = lines.map((l) => (L.right - l.bbox[2]) / W);
+  // two boxes in one row: halves of a verse
+  const beside = (/** @type {any} */ a, /** @type {any} */ b) => a && b && Math.min(a.bbox[3], b.bbox[3]) - Math.max(a.bbox[1], b.bbox[1]) > 0.5 * Math.min(height(a), height(b));
+  const row = lines.map((l, k) => plain(l) && !beside(lines[k - 1], l) && !beside(l, lines[k + 1]));
+  // a quotation is told against the text's margin: some lines of the page must stand at it
+  if (ind.filter((v, i) => v < 0.02 && plain(lines[i])).length < 3) return out;
+  for (let i = 0; i < lines.length; i++) {
+    if (ind[i] <= 0.03 || !row[i]) continue;
+    const from = i;
+    let to = i + 1;
+    while (to < lines.length && ind[to] > 0.03 && row[to]) to++;
+    i = to; // where the loop goes on: the line after the run is no part of one
+    const next = lines[to];
+    // the run's left edge: its second furthest line, one line may stick out
+    const edgeOf = () => { const x = lines.slice(from, to).map((l) => l.bbox[0]).sort((a, b) => a - b); return x[x.length >= 5 ? 1 : 0]; };
+    let left = edgeOf();
+    const full = (/** @type {number} */ k) => lines[k].bbox[0] < left + 0.03 * W;
+    // the last line runs on into a line at the margin: it begins the paragraph after
+    if (next && plain(next) && ind[to] < ind[to - 1] - 0.02 && lines[to - 1].bbox[0] < L.left + 0.03 * W && to - from > 1) {
+      const edge0 = median(ind.slice(from, to - 1));
+      if (!full(to - 2) || Math.abs(ind[to - 1] - edge0) > 0.01 || lines[to - 1].bbox[0] < lines[to - 2].bbox[0] - 0.02 * W) { to--; left = edgeOf(); }
+    }
+    // nor a last line that stands further out than the rest: the next paragraph, of one line or going on overleaf
+    if (to - from > 3 && ind[to - 1] < median(ind.slice(from, to - 1)) - 0.015) { to--; left = edgeOf(); }
+    if (to - from < 3) continue;
+    const run = ind.slice(from, to), edge = median(run);
+    // set in at a step, not little by little as on a page scanned askew; and no dialogue marked with dashes
+    if (![ind[from - 1], ind[to]].some((v) => v !== undefined && v < edge - 0.025)
+      && Math.max(...run) - Math.min(...run) > 0.015) continue;
+    if (lines.slice(from, to).filter((l) => /^\s*[-–—ـ]/.test(l.text)).length >= 2) continue;
+    let wraps = 0;
+    for (let k = from; k + 1 < to; k++) if (full(k) && Math.abs(ind[k + 1] - edge) < 0.02) wraps++;
+    if (edge > 0.25 || wraps < 2 || wraps < 0.6 * (to - from - 1)) continue;
+    if (ITEM_START.test(lines[from].text) || (from > 0 && ind[from - 1] < edge - 0.02 && ITEM_START.test(lines[from - 1].text))) continue;
+    for (let k = from; k < to; k++) out.add(lines[k]);
+  }
+  return out;
 }
 
 const NOTE_START = new RegExp(`^[\\s\\-–.(\\[«]*[${DIGITS}*٭✽✱]`, 'u');

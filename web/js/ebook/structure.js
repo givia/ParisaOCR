@@ -25,7 +25,7 @@
 // functions below. Start dicts ({kind, title, ...}) are plain objects; dicts that end up in the book are Maps.
 
 import { make } from './graph.js';
-import { RULES, insetRun } from './rules.js';
+import { RULES, insetQuotes, insetRun } from './rules.js';
 import { metrics } from './layout.js';
 import * as labels from './labels.js';
 import * as marksMod from './marks.js';
@@ -1027,6 +1027,8 @@ export class Assembler {
     /** @type {Set<number>} */
     const skip = new Set();
     const Lw = width(L);
+    const inset = RULES.quotes ? insetQuotes(L, lines, (l) => (l.forced ?? null) === null && [null, 'body', 'other'].includes(l.label_role ?? null)
+      && (l.split ?? null) === null && l.conf >= 80 && !(l.latin || latinRatio(l.text) > 0.5)) : new Set();
     for (let idx = 0; idx < lines.length; idx++) {
       if (skip.has(idx)) continue;
       const l = lines[idx];
@@ -1131,7 +1133,7 @@ export class Assembler {
         prev = null;
         continue;
       }
-      if (forced === 'quote' || (forced === null && sl > 0.04 && (ind > this.indent + 0.02 || (
+      if (forced === 'quote' || inset.has(l) || (forced === null && sl > 0.04 && (ind > this.indent + 0.02 || (
         ind > 0.75 * this.indent && lh_(l) < 0.92 * L.lh && lw(l) > 0.5 * Lw)))) {
         // indented further than a paragraph (or as far, in smaller type: told on long lines, as the box of a short
         // line is often lower than the type), and not reaching the left margin
@@ -1144,7 +1146,7 @@ export class Assembler {
           this.closePara();
           this.count('quotes');
         }
-        this.paraAppend(text, n, 'quote', ltr, forced === 'quote' || ind > this.indent + 0.04);
+        this.paraAppend(text, n, 'quote', ltr, forced === 'quote' || inset.has(l) || ind > this.indent + 0.04);
         this.quote_line = l; // (a one-line quote becomes a paragraph: `closePara`)
         decide(l, 'quote', 0, nw);
         prev = l;
