@@ -36,6 +36,9 @@ is replaced, a download site's name stamped on every page is removed), or a new 
 pdf-lib reads files by the order of their objects, not by their cross-reference table, and some
 stamped downloads keep stale copies of their pages in object streams; pdfload.js reads the objects
 the table places elsewhere again, so the pages are the ones a PDF reader shows.
+pdf-lib reads no encrypted files either: pdfcrypt.js decrypts those that open without a password (RC4,
+AES-128, AES-256), and the PDF written is not encrypted, as in Python; one that wants a password is
+refused with a message.
 
 The models load in a worker (worker.js). With a WebGPU adapter that is a real GPU (not a software
 fallback) both run on it, the recognizer as `parisaocr-fa-0.2.gpu.onnx`: the bundled 8-bit model

@@ -186,7 +186,7 @@ async function addFiles(files, handles = []) {
       const back = doc.pages.filter((p) => p.status === 'done').length;
       if (back) status(`${file.name}: ${fa.format(back)} صفحه از پیش خوانده شده بود و از حافظه‌ی مرورگر برگشت.`);
     } catch (e) {
-      status(`${file.name}: باز نشد (${e instanceof Error ? e.message : e})`, true);
+      status(`${file.name}: باز نشد (${/** @type {any} */ (e)?.name === 'PasswordException' ? 'این PDF رمز می‌خواهد؛ نسخه‌ی بی‌رمز آن را بدهید' : e instanceof Error ? e.message : e})`, true);
     }
   }
   if (!docs.length) return;

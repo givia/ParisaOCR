@@ -157,3 +157,39 @@ def test_searchable_pdf_over_a_scan_removes_stamps(tmp_path):
     assert js["layered"] == layered and js["replaced"] == replaced and js["stamps"] == stamps == {"StampSite.example": 4}
     assert "StampSite" not in pdf_text(tmp_path / "js.pdf")
     assert pdf_text(tmp_path / "js.pdf") == pdf_text(tmp_path / "python.pdf")
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="needs pdftotext")
+@pytest.mark.parametrize("objects", ["disable", "generate"])
+@pytest.mark.parametrize("kind", ["rc4-40", "rc4-128", "aes-128", "aes-256-r5", "aes-256"])
+def test_searchable_pdf_from_an_encrypted_pdf(tmp_path, kind, objects):
+    """A PDF that is encrypted but opens without a password: the text and the title come out right, and
+    the output is not encrypted. One that wants a password is refused."""
+    pikepdf = pytest.importorskip("pikepdf")
+    from reportlab.pdfgen.canvas import Canvas
+    plain = tmp_path / "plain.pdf"
+    c = Canvas(str(plain), pageCompression=1)
+    c.setTitle("A (title)")
+    c.setPageSize((350, 500))
+    c.drawString(20, 20, "Page one")
+    c.showPage()
+    c.drawString(20, 20, "Page two")
+    c.save()
+    r, aes = {"rc4-40": (2, False), "rc4-128": (3, False), "aes-128": (4, True), "aes-256-r5": (5, True), "aes-256": (6, True)}[kind]
+
+    def encrypted(name, user):
+        with pikepdf.open(plain) as pdf:
+            pdf.save(tmp_path / name, object_stream_mode=getattr(pikepdf.ObjectStreamMode, objects),
+                     encryption=pikepdf.Encryption(user=user, owner="owner", R=r, aes=aes, metadata=aes))
+        return {"overlay": {"src": str(tmp_path / name), "out": str(tmp_path / "out.pdf"), "pages": [
+            {"n": 1, "width": 1000, "height": 1400, "view": [0, 0, 350, 500], "rotate": 0, "lines": LINES, "existing": ""}]}}
+
+    run(tmp_path, encrypted("open.pdf", ""))
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        assert not pdf.is_encrypted and len(pdf.pages) == 2
+        assert str(pdf.docinfo["/Title"]) == "A (title)"
+    text = pdf_text(tmp_path / "out.pdf")
+    assert "Page one" in text and "Page two" in text and "OCR" in text
+    with pytest.raises(subprocess.CalledProcessError) as e:
+        run(tmp_path, encrypted("locked.pdf", "secret"))
+    assert "PasswordException" in e.value.stderr
