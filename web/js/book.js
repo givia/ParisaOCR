@@ -15,6 +15,7 @@
 
 import * as review from './ebook/review.js';
 import { markNumber } from './ebook/notenum.js';
+import { latinKey } from './ux.js';
 
 const $ = (/** @type {string} */ sel) => /** @type {HTMLElement} */ (document.querySelector(sel));
 const SVG = 'http://www.w3.org/2000/svg';
@@ -28,6 +29,7 @@ export const ROLES = /** @type {const} */ ([
 ]);
 const ROLE_NAME = Object.fromEntries(ROLES.map(([r, n]) => [r, n]));
 const ROLE_OF_KEY = Object.fromEntries(ROLES.map(([r, , k]) => [k, r]));
+const COMMON = ['body', 'heading', 'note', 'caption', 'verse', 'quote', 'noise']; // the roles shown at once in the menu
 const PARA_ROLES = ['body', 'quote', 'reference', 'verse', 'other'];
 const PAGE_TYPES = [['text', 'متن'], ['opening', 'آغاز فصل'], ['part', 'آغاز بخش'], ['contents', 'فهرست'], ['cover', 'جلد'],
   ['title', 'صفحه‌ی عنوان'], ['imprint', 'شناسنامه'], ['dedication', 'تقدیم'], ['epigraph', 'سرلوحه'], ['endnotes', 'یادداشت‌های پایانی'],
@@ -38,8 +40,8 @@ const KIND_TEXT = /** @type {Record<string, (x: any) => string>} */ ({
   marker: (x) => `نشانه‌ی «${x.detail.mark}» در متن پانویسی ندارد`,
   numbering: (x) => `شماره‌ی پانویس ${x.detail.missing.map((/** @type {number} */ k) => fa.format(k)).join('، ')} در این صفحه نیست`,
   contents: (x) => `«${x.text}» در فهرست هست ولی فصلی با این عنوان پیدا نشد`,
-  dropped: () => 'این خط بد خوانده شده و از کتاب جا مانده: متنش را درست کنید و نقشش را «متن» بگذارید',
-  left: () => 'این صفحه در کتاب نیامده (نسخه‌ی دوم صفحه‌ای دیگر دانسته شد)',
+  dropped: () => 'این خط بد خوانده شده و از کتاب جا مانده: متنش را درست کنید و «متن کتاب است» را بزنید',
+  left: (x) => (x.detail.took ? `این صفحه در کتاب نیامده، چون نسخه‌ی دوم صفحه‌ی ${fa.format(x.detail.took[0])} دانسته شد` : 'این صفحه در کتاب نیامده'),
 });
 
 /**
@@ -64,7 +66,9 @@ const S = {
   building: false, again: false, stale: false,
   /** @type {number[]} */ sel: [],
   /** @type {any} */ linking: null, // a note being tied to its marker: {num}
-  issue: -1,
+  issue: -1, // the place in the open issues of the one looked at
+  /** @type {any} */ issueAt: null, // that issue; once it is out of the list, it is solved
+  more: false, // the menu shows every role
   ignored: new Set(),
   tab: 'preview',
   cut: false, // waiting for a click where the footnotes begin
@@ -200,7 +204,7 @@ export function reset() {
   clearTimeout(timer);
   timer = 0;
   lastStart = lastSeconds = 0;
-  Object.assign(S, { view: null, key: '', sel: [], linking: null, issue: -1, cut: false, pic: null, drawPic: false, capFor: null, tbl: null, stale: false });
+  Object.assign(S, { view: null, key: '', sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, capFor: null, tbl: null, stale: false });
   for (const url of cut.values()) URL.revokeObjectURL(url);
   cut.clear();
   worker.postMessage({ type: 'reset' });
@@ -333,7 +337,7 @@ function pinned(decided, edits) {
   return { ...edits, lines: out };
 }
 
-const NAME_OF_FIELD = /** @type {Record<string, string>} */ ({ x: 'متن خط عوض شد', n: 'شماره‌ی پانویس عوض شد', m: 'نشانه‌ی پانویس جابه‌جا شد', l: 'سطح عنوان عوض شد', p: 'آغاز بند عوض شد',
+const NAME_OF_FIELD = /** @type {Record<string, string>} */ ({ x: 'متن خط عوض شد', n: 'شماره‌ی پانویس عوض شد', m: 'نشانه‌ی پانویس عوض شد', l: 'سطح عنوان عوض شد', p: 'آغاز بند عوض شد',
   type: 'نوع صفحه عوض شد', pn: 'شماره‌ی چاپی صفحه عوض شد', figures: 'تصویرهای صفحه عوض شد', captions: 'زیرنویس تصویر عوض شد', crop: 'برش تصویر عوض شد', rotate: 'تصویر چرخید', untables: 'جدول برداشته شد' });
 let toastTimer = 0;
 /** Say what EDITS did, with a way back: a key pressed by mistake must not pass unseen. @param {any} edits */
@@ -391,7 +395,7 @@ export function draw() {
   const now = decidedNow();
   document.body.classList.toggle('decided', Boolean(now)); // a page read but not built yet keeps the OCR's boxes
   renderSide(now);
-  if (!S.on || !now) { pop.hidden = true; $('#hint').hidden = true; return; }
+  if (!S.on || !now) { pop.hidden = true; $('#hint').hidden = true; renderCard(); return; }
   const { p, d } = now;
   layer.setAttribute('viewBox', `0 0 ${p.width} ${p.height}`);
   const records = p.result.records;
@@ -433,6 +437,7 @@ export function draw() {
     : S.drawPic ? (d.kind === 'figure' ? 'دور بخشی از صفحه که تصویر است کادر بکشید (برش تصویر). Esc: لغو' : 'دور بخشی از صفحه که باید تصویر شود کادر بکشید. خط‌های درون کادر جزو تصویر می‌شوند. Esc: لغو') : '';
   $('#book-pic').classList.toggle('on', S.drawPic);
   placePop(p, d);
+  renderCard();
 }
 
 /** The x where a marker stands on a line: after the word it follows, else the line's end. @param {any} rec @param {string | undefined} word */
@@ -847,7 +852,8 @@ function placePop(p, d) {
   const decs = S.sel.map((r) => d.lines?.[r] ?? { r: 'noise' });
   const one = decs.length === 1 ? decs[0] : null;
   const role = decs.every((x) => x.r === decs[0].r) ? decs[0].r : null;
-  let html = `<div class="roles">${ROLES.slice(0, 13).map(([r, name, k]) => `<button data-role="${r}" class="r-${r}${role === r ? ' on' : ''}" title="کلید ${k}">${name}<kbd>${k}</kbd></button>`).join('')}</div>`;
+  const all = S.more || (role !== null && !COMMON.includes(role));
+  let html = `<div class="roles">${ROLES.slice(0, 13).filter(([r]) => all || COMMON.includes(r)).map(([r, name, k]) => `<button data-role="${r}" class="r-${r}${role === r ? ' on' : ''}" title="کلید ${k}">${name}<kbd>${k}</kbd></button>`).join('')}${all ? '' : '<button id="pop-more">نقش‌های دیگر…</button>'}</div>`;
   if (role === 'heading') {
     html += `<div class="row">سطح: ${[1, 2, 3].map((k) => `<button data-level="${k}" class="${(one?.l || decs[0].l || 2) === k ? 'on' : ''}">${fa.format(k)}<kbd>${k}</kbd></button>`).join('')}<span class="muted">۱ فصل، ۲ و ۳ زیربخش</span></div>`;
   }
@@ -887,6 +893,7 @@ function placePop(p, d) {
   html += `<div class="row foot"><span class="muted">${fa.format(S.sel.length)} خط · Shift+کلیک یا کشیدن کادر برای چند خط · Esc</span></div>`;
   pop.innerHTML = html;
   pop.hidden = false;
+  pop.querySelector('#pop-more')?.addEventListener('click', () => { S.more = true; draw(); });
   for (const b of pop.querySelectorAll('[data-role]')) b.addEventListener('click', () => setRole(/** @type {HTMLElement} */ (b).dataset.role ?? 'body'));
   for (const b of pop.querySelectorAll('[data-level]')) b.addEventListener('click', () => setLevel(Number(/** @type {HTMLElement} */ (b).dataset.level)));
   for (const b of pop.querySelectorAll('[data-capto]')) b.addEventListener('click', () => toggleCaption(p, d, Number(/** @type {HTMLElement} */ (b).dataset.capto), S.sel[0]));
@@ -910,9 +917,22 @@ function placePop(p, d) {
   const para = /** @type {HTMLInputElement | null} */ (pop.querySelector('#pop-p'));
   para?.addEventListener('change', () => togglePara(para.checked));
   const x = /** @type {HTMLInputElement | null} */ (pop.querySelector('#pop-x'));
-  const fix = () => { if (x) edit(host.current(), { lines: { [S.sel[0]]: { x: x.value.trim() || null } } }); };
+  // a line left out for being misread belongs to the text once it is put right
+  const typed = () => ({ x: x?.value.trim() || null, ...(role === 'noise' && x?.value.trim() ? { r: 'body' } : {}) });
+  const fix = () => { if (x) edit(host.current(), { lines: { [S.sel[0]]: typed() } }); };
   pop.querySelector('#pop-x-ok')?.addEventListener('click', fix);
-  x?.addEventListener('keydown', (e) => { if (e.key === 'Enter') fix(); if (e.key !== 'Escape') e.stopPropagation(); });
+  x?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { fix(); x.defaultValue = x.value; }
+    if (e.key === 'Escape') x.value = x.defaultValue; else e.stopPropagation();
+  });
+  // left for elsewhere on the page: what was typed is kept (a button of the menu or the card takes it itself)
+  const [page, row] = [p, S.sel[0]];
+  x?.addEventListener('focusout', (e) => {
+    const to = /** @type {Node | null} */ (e.relatedTarget);
+    if (x.value === x.defaultValue || !x.isConnected || (to && (pop.contains(to) || $('#issue-card').contains(to)))) return;
+    x.defaultValue = x.value;
+    if (host.current() === page) edit(page, { lines: { [row]: typed() } });
+  });
   n?.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
 }
 
@@ -952,6 +972,9 @@ function setRole(role) {
     if ((role === 'note' || role === 'endnote') && dec.r !== role) f.n = leadNumber(dec.x || p.result.records[row].text);
     lines[row] = f;
   }
+  // text typed in the menu and not saved yet goes with it
+  const x = /** @type {HTMLInputElement | null} */ ($('#pop:not([hidden]) #pop-x'));
+  if (x && S.sel.length === 1 && $('#pop').dataset.rows === String(S.sel[0]) && x.value !== x.defaultValue) lines[S.sel[0]].x = x.value.trim() || null;
   edit(p, { lines });
 }
 
@@ -1134,7 +1157,7 @@ async function renderPreview() {
   frame.onload = () => {
     const doc = frame.contentDocument;
     // keys pressed with the preview in focus work as on the page
-    doc?.addEventListener('keydown', (e) => document.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey })));
+    doc?.addEventListener('keydown', (e) => { if (e.key === 'F1') e.preventDefault(); document.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey })); });
     const a = doc?.getElementById(`pdf-${p.index}`);
     if (!doc || !a) return;
     // mark what this page holds: the blocks from its anchor up to where another page's begins
@@ -1181,15 +1204,35 @@ function openIssues() {
   return (S.view?.issues ?? []).filter((/** @type {any} */ x) => !S.ignored.has(x.id) && !mine(x));
 }
 
+const reading = () => host.docs.some((d) => d.pages.some((/** @type {any} */ p) => p.status === 'waiting' || p.status === 'reading'));
+
+/** How far the reading is: the first step. */
+export function progress() {
+  if (!S.on) return;
+  const pages = host.docs.flatMap((d) => d.pages);
+  const left = pages.filter((p) => p.status === 'waiting' || p.status === 'reading').length;
+  const open = openIssues().length;
+  const el = $('#step-read');
+  el.classList.toggle('done', !left);
+  $('#step-read small').textContent = left ? `${fa.format(pages.length - left)} از ${fa.format(pages.length)}` : '✓';
+  $('#step-check small').textContent = !S.view ? '' : open ? `${fa.format(open)} مورد` : left ? '' : '✓';
+  $('#step-check').classList.toggle('done', Boolean(S.view) && !left && !open);
+  $('#step-check').classList.toggle('now', Boolean(S.view) && open > 0);
+  $('#step-out').classList.toggle('now', Boolean(S.view) && !left && !open);
+  el.classList.toggle('now', Boolean(left) && !(S.view && open));
+}
+
 function renderIssues() {
   const bar = $('#issues');
-  bar.hidden = !S.on;
-  if (!S.on) return;
+  bar.hidden = !S.on || !host.docs.length;
+  if (bar.hidden) return;
   const all = openIssues();
+  progress();
   const counts = $('#issue-counts');
   counts.replaceChildren();
-  if (!S.view) { counts.textContent = 'کتاب هنوز ساخته نشده.'; return; }
-  if (!all.length) counts.textContent = 'مورد بازی نمانده.';
+  for (const id of ['#issue-prev', '#issue-next']) $(id).hidden = !all.length;
+  if (!S.view) counts.textContent = 'کتاب با اولین صفحه‌ها ساخته می‌شود…';
+  else if (!all.length) counts.textContent = reading() ? 'تا این‌جا موردی نیست.' : 'موردی نمانده؛ می‌توانید EPUB را بگیرید.';
   for (const [g, name] of Object.entries(GROUPS)) {
     const n = all.filter((/** @type {any} */ x) => x.group === g).length;
     if (!n) continue;
@@ -1199,13 +1242,140 @@ function renderIssues() {
     b.onclick = () => go(all.findIndex((/** @type {any} */ x) => x.group === g));
     counts.append(b);
   }
-  const cur = all[S.issue];
-  $('#issue-now').textContent = cur ? `${fa.format(S.issue + 1)}/${fa.format(all.length)}: ${KIND_TEXT[cur.kind]?.(cur) ?? cur.kind}${cur.pdf ? ` (ص ${fa.format(cur.pdf)})` : ''}` : '';
-  $('#issue-ok').hidden = !cur;
+  // the issue looked at keeps its place: solved ones before it left the list
+  if (S.issueAt) {
+    const k = all.findIndex((/** @type {any} */ x) => x.id === S.issueAt.id);
+    if (k >= 0) { S.issue = k; S.issueAt = all[k]; }
+  }
+  $('#book-tabs [data-tab=issues]').textContent = `موارد${all.length ? ` (${fa.format(all.length)})` : ''}`;
   // a dot on every page with something open
   const per = new Map();
   for (const x of all) if (x.pdf != null) per.set(x.pdf, (per.get(x.pdf) ?? 0) + 1);
   for (const p of host.docs.flatMap((d) => d.pages)) p.el?.toggleAttribute('data-issues', per.has(p.index));
+  renderCard();
+  if (S.tab === 'issues') renderIssueList();
+}
+
+const solved = () => S.issueAt && !openIssues().some((/** @type {any} */ x) => x.id === S.issueAt.id);
+
+/** The next (BY 1) or previous issue; one solved left the list, and the next has its place. @param {number} by */
+function goBy(by) { go(solved() && by > 0 ? S.issue : S.issue + by); }
+
+/** This issue is no error: not shown again, and on to the next. @param {any[]} list */
+function accept(list) {
+  for (const x of list) S.ignored.add(x.id);
+  keep();
+  const next = S.issue;
+  renderIssues();
+  if (openIssues().length) go(Math.max(0, next)); else { S.issueAt = null; renderCard(); }
+}
+
+/** The rows of the note NUM on a page: its first line and those that go on with it. @param {any} p @param {any} d @param {number} num */
+function noteRows(p, d, num) {
+  const rows = Object.entries(d.lines).filter(([, l]) => l.r === 'note').map(([k, l]) => ({ k: Number(k), n: l.n || 0, y: p.result.records[k]?.bbox[1] ?? 0 })).sort((a, b) => a.y - b.y);
+  const at = rows.findIndex((x) => x.n === num);
+  if (at < 0) return [];
+  let end = at + 1;
+  while (end < rows.length && !rows[end].n) end++;
+  return rows.slice(at, end).map((x) => x.k);
+}
+
+/** What can be done about issue X on its page: [label, what it does, main]. @param {any} x @returns {[string, () => void, boolean?][]} */
+function waysOut(x) {
+  const now = decidedNow();
+  /** @type {[string, () => void, boolean?][]} */
+  const out = [];
+  if (now && now.p.index === x.pdf) {
+    const { p, d } = now;
+    if (x.kind === 'note') {
+      const rows = noteRows(p, d, x.detail.num);
+      out.push(['جای نشانه را در متن نشان می‌دهم', () => { S.sel = []; S.linking = { num: x.detail.num }; draw(); }, true]);
+      if (rows.length) out.push(['این پانویس نیست، متن است', () => { S.sel = rows; setRole('body'); }]);
+    } else if (x.kind === 'marker') {
+      for (const [row, list] of pageMarks(p, d)) {
+        const i = list.findIndex((m) => m.num == null && m.mark === x.detail.mark);
+        if (i < 0) continue;
+        const free = (d.notes ?? []).filter((/** @type {any} */ n) => n.how !== 'linked');
+        free.slice(0, 3).forEach((/** @type {any} */ n, /** @type {number} */ k) => out.push([`نشانه‌ی پانویس ${fa.format(n.num)} است`, () => {
+          const next = list.map((m, j) => (j === i ? { ...m, num: n.num } : m));
+          edit(p, { lines: { [row]: marksEdit(p, d, row, next) } });
+        }, !k]));
+        out.push(['نشانه نیست، عدد معمولی است', () => removeMark(row, i)]);
+        break;
+      }
+    } else if (x.kind === 'dropped') {
+      out.push(['متن کتاب است', () => { S.sel = [x.detail.row]; setRole('body'); }, true]);
+      out.push(['لازم نیست، نیاید', () => accept([x])]);
+      return out;
+    }
+  }
+  if (x.kind === 'left') {
+    const p = pageOf(x.pdf);
+    if (p && now?.p === p) out.push(['این صفحه هم در کتاب بیاید', () => edit(p, { page: { keep: true } })]);
+    out.unshift(['تکراری است، نیاید', () => accept([x]), true]);
+    const dup = openIssues().filter((/** @type {any} */ y) => y.kind === 'left');
+    if (dup.length > 1) out.push([`همه‌ی ${fa.format(dup.length)} صفحه تکراری‌اند`, () => accept(dup)]);
+    return out;
+  }
+  if (x.kind === 'contents') out.push(['دیدن فهرست کتاب', () => $('#book-tabs [data-tab=toc]').click(), true]);
+  out.push(['درست است، رد شو', () => accept([x]), !out.length]);
+  return out;
+}
+
+/** The card beside the page: what is wrong here and the ways out. */
+function renderCard() {
+  const card = $('#issue-card'), x = S.issueAt, cur = host.current();
+  card.hidden = !S.on || !x || (x.pdf != null && x.pdf !== cur?.index);
+  if (card.hidden) return;
+  const all = openIssues(), gone = solved();
+  card.classList.toggle('solved', Boolean(gone));
+  $('#issue-pos').textContent = gone ? '✓' : `${fa.format(S.issue + 1)} از ${fa.format(all.length)}:`;
+  $('#issue-now').textContent = gone ? (all.length ? 'این مورد حل شد.' : 'همه‌ی موردها حل شد.') : KIND_TEXT[x.kind]?.(x) ?? x.kind;
+  const acts = $('#issue-acts');
+  acts.replaceChildren();
+  /** @type {[string, () => void, boolean?][]} */
+  const ways = gone ? (all.length ? [['مورد بعدی', () => goBy(1), true]] : [['گرفتن EPUB', () => openExport(), true]]) : waysOut(x);
+  for (const [label, act, main] of ways) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (main) b.className = 'primary';
+    b.onclick = act;
+    acts.append(b);
+  }
+}
+
+/** Every open issue, by kind; the pages left out as second copies in one row. */
+function renderIssueList() {
+  const box = $('#book-issues'), all = openIssues(), top = box.scrollTop;
+  const shut = new Map([...box.querySelectorAll('details')].map((d) => [d.dataset.group, !d.open]));
+  box.replaceChildren();
+  if (!all.length) {
+    const e = document.createElement('p');
+    e.className = 'muted';
+    e.textContent = S.view ? 'مورد بازی نمانده.' : 'کتاب هنوز ساخته نشده.';
+    box.append(e);
+  }
+  for (const [g, name] of Object.entries(GROUPS)) {
+    const list = all.map((/** @type {any} */ x, /** @type {number} */ k) => ({ x, k })).filter(({ x }) => x.group === g);
+    if (!list.length) continue;
+    const group = document.createElement('details'), head = document.createElement('summary');
+    group.dataset.group = g;
+    group.open = shut.has(g) ? !shut.get(g) : g !== 'pages';
+    head.textContent = `${name} (${fa.format(list.length)})`;
+    group.append(head);
+    for (const { x } of list) {
+      const b = document.createElement('button');
+      b.className = `item${S.issueAt?.id === x.id ? ' here' : ''}`;
+      const pg = document.createElement('small');
+      pg.textContent = x.pdf != null ? `ص ${fa.format(x.pdf)}` : '';
+      b.append(pg, ` ${x.kind === 'dropped' ? x.text : KIND_TEXT[x.kind]?.(x) ?? x.kind}`);
+      b.onclick = () => { const k = openIssues().findIndex((/** @type {any} */ y) => y.id === x.id); if (k >= 0) go(k); };
+      group.append(b);
+    }
+    box.append(group);
+  }
+  box.scrollTop = top;
+  box.querySelector('.here')?.scrollIntoView({ block: 'nearest' });
 }
 
 /** @param {number} k */
@@ -1213,8 +1383,8 @@ function go(k) {
   const all = openIssues();
   if (!all.length) return;
   S.issue = ((k % all.length) + all.length) % all.length;
-  const x = all[S.issue], p = x.pdf != null ? pageOf(x.pdf) : null;
-  if (p) host.show(p);
+  const x = S.issueAt = all[S.issue], p = x.pdf != null ? pageOf(x.pdf) : null;
+  if (p) { host.show(p); p.el?.scrollIntoView({ block: 'nearest' }); }
   const d = p && S.view.pages[p.index];
   if (d) {
     const row = x.kind === 'dropped' ? x.detail.row
@@ -1225,6 +1395,36 @@ function go(k) {
   renderIssues();
 }
 
+// ---- the EPUB -------------------------------------------------------------------------------------------
+
+/** The last step: the book's names, what is still open, and the file. */
+function openExport() {
+  const box = /** @type {HTMLDialogElement} */ ($('#export')), form = /** @type {HTMLFormElement} */ (box.querySelector('form'));
+  const meta = S.corrections.book?.meta ?? {};
+  for (const k of ['title', 'author', 'translator']) /** @type {any} */ (form.elements.namedItem(k)).value = meta[k] ?? (k === 'title' ? host.docs[0]?.stem ?? '' : '');
+  const pages = host.docs.flatMap((d) => d.pages), left = pages.filter((p) => p.status !== 'done').length, open = openIssues().length;
+  $('#export-note').textContent = [left ? `${fa.format(left)} صفحه هنوز خوانده نشده و در کتاب نخواهد بود.` : '', open ? `${fa.format(open)} مورد بررسی نشده. می‌توانید همین حالا EPUB را بگیرید و بعد برگردید.` : ''].join(' ');
+  /** @type {HTMLButtonElement} */ ($('#export-go')).disabled = left === pages.length;
+  box.returnValue = '';
+  box.showModal();
+}
+
+async function saveEpub() {
+  try {
+    await fresh();
+    host.status('ساختن EPUB (با تصویرها)…');
+    const r = await call({ type: 'epub', meta: { title: host.docs[0]?.stem, ...(S.corrections.book?.meta ?? {}) } });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([r.bytes], { type: 'application/epub+zip' }));
+    a.download = `${host.docs[0]?.stem ?? 'book'}.epub`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    host.status('EPUB آماده شد.');
+  } catch (e) {
+    host.status(`EPUB ساخته نشد: ${e instanceof Error ? e.message : e}`, true);
+  }
+}
+
 // ---- mode, keys, setup -----------------------------------------------------------------------------
 
 /** @param {boolean} on */
@@ -1232,7 +1432,7 @@ export function setMode(on) {
   S.on = on;
   try { localStorage.setItem('parisaocr-mode', on ? 'book' : 'text'); } catch { /* storage off */ }
   document.body.classList.toggle('book', on);
-  for (const b of document.querySelectorAll('#mode button')) b.classList.toggle('on', (/** @type {HTMLElement} */ (b).dataset.mode === 'book') === on);
+  for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('on', (/** @type {HTMLElement} */ (b).dataset.mode === 'book') === on);
   $('#text').hidden = on || !host.docs.length;
   $('#book-side').hidden = !on || !host.docs.length;
   if (on) {
@@ -1272,11 +1472,9 @@ export function init(h) {
   // the mode the person used last
   let mode = null;
   try { mode = localStorage.getItem('parisaocr-mode'); } catch { /* storage off */ }
-  if (mode === 'book') {
-    document.body.classList.add('book');
-    for (const b of document.querySelectorAll('#mode button')) b.classList.toggle('on', /** @type {HTMLElement} */ (b).dataset.mode === 'book');
-  }
-  for (const b of document.querySelectorAll('#mode button')) {
+  document.body.classList.toggle('book', mode === 'book');
+  for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('on', (/** @type {HTMLElement} */ (b).dataset.mode === 'book') === (mode === 'book'));
+  for (const b of document.querySelectorAll('[data-mode]')) {
     b.addEventListener('click', () => setMode(/** @type {HTMLElement} */ (b).dataset.mode === 'book'));
   }
   const layer = $('#book-layer');
@@ -1402,15 +1600,23 @@ export function init(h) {
     else S.sel = S.sel.length === 1 && S.sel[0] === row ? [] : [row];
     draw();
   });
-  $('#issue-next').onclick = () => go(S.issue + 1);
-  $('#issue-prev').onclick = () => go(S.issue - 1);
-  $('#issue-ok').onclick = () => {
-    const x = openIssues()[S.issue];
-    if (!x) return;
-    S.ignored.add(x.id);
+  $('#issue-next').onclick = () => goBy(1);
+  $('#issue-prev').onclick = () => goBy(-1);
+  $('#step-check button').onclick = () => { if (openIssues().length) goBy(S.issueAt ? 0 : 1); };
+  $('#step-out button').onclick = openExport;
+  $('#export').addEventListener('close', () => {
+    const box = /** @type {HTMLDialogElement} */ ($('#export'));
+    if (box.returnValue !== 'go') return;
+    const data = new FormData(/** @type {HTMLFormElement} */ (box.querySelector('form')));
+    review.editBook(S.corrections, { meta: Object.fromEntries(['title', 'author', 'translator'].map((k) => [k, String(data.get(k) ?? '').trim()])) });
     keep();
-    renderIssues();
-  };
+    saveEpub();
+  });
+  let tipped = false;
+  try { tipped = localStorage.getItem('parisaocr-tip') === '1'; } catch { /* storage off */ }
+  $('#tip').hidden = tipped;
+  $('#tip-ok').onclick = () => { $('#tip').hidden = true; try { localStorage.setItem('parisaocr-tip', '1'); } catch { /* storage off */ } };
+  $('#help-roles').innerHTML = ROLES.slice(0, 13).map(([r, name, k]) => `<span class="r-${r}"><kbd>${k}</kbd> ${name}</span>`).join('');
   $('#book-undo').onclick = undo;
   $('#book-bare').onclick = bare;
   $('#book-pic').onclick = () => { S.drawPic = !S.drawPic; S.sel = []; S.pic = null; draw(); };
@@ -1429,54 +1635,43 @@ export function init(h) {
       $('#book-preview-pane').hidden = S.tab !== 'preview';
       $('#book-notes').hidden = S.tab !== 'notes';
       $('#book-toc').hidden = S.tab !== 'toc';
+      $('#book-issues').hidden = S.tab !== 'issues';
+      if (S.tab === 'issues') renderIssueList();
       if (S.tab === 'toc') renderToc();
     });
   }
   document.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
+    const key = latinKey(e); // the shortcut's letter on a Persian keyboard too
     if (!S.on || e.ctrlKey || e.metaKey || e.altKey) {
-      if (S.on && (e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
+      if (S.on && (e.ctrlKey || e.metaKey) && key === 'z') { e.preventDefault(); undo(); }
       return;
     }
     const target = /** @type {HTMLElement} */ (e.target);
     const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName);
-    if (typing && e.key !== 'Escape') return;
+    if (typing && key !== 'Escape') return;
     if (typing) target.blur();
-    if (e.key === 'm') { bare(); return; }
-    if (S.capFor !== null && (e.key === 'Escape' || e.key === 'Enter')) { S.capFor = null; draw(); return; }
-    if (e.key === 'Escape') { S.sel = []; S.linking = null; S.cut = false; S.pic = null; S.tbl = null; S.drawPic = false; $('#book-cut').classList.remove('on'); draw(); return; }
-    if (e.key === 'g') { S.drawPic = !S.drawPic; S.sel = []; S.pic = null; draw(); return; }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && S.tbl !== null) {
+    if (key === 'm') { bare(); return; }
+    if (S.capFor !== null && (key === 'Escape' || key === 'Enter')) { S.capFor = null; draw(); return; }
+    if (key === 'Escape') { S.sel = []; S.linking = null; S.cut = false; S.pic = null; S.tbl = null; S.drawPic = false; $('#book-cut').classList.remove('on'); draw(); return; }
+    if (key === 'g') { S.drawPic = !S.drawPic; S.sel = []; S.pic = null; draw(); return; }
+    if ((key === 'Delete' || key === 'Backspace') && S.tbl !== null) {
       const now = decidedNow();
       if (now) { e.preventDefault(); untable(now.p, now.d, S.tbl, false); }
       return;
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && S.pic !== null && S.pic !== 'crop') {
+    if ((key === 'Delete' || key === 'Backspace') && S.pic !== null && S.pic !== 'crop') {
       const now = decidedNow();
       if (now) { e.preventDefault(); setPic(now.p, now.d, S.pic, null); }
       return;
     }
-    if (e.key === 'n' && !S.sel.length) { go(S.issue + 1); return; }
+    if (key === 'n') { goBy(1); return; }
     if (!S.sel.length) return;
-    if (ROLE_OF_KEY[e.key]) { e.preventDefault(); setRole(ROLE_OF_KEY[e.key]); return; }
-    if (['1', '2', '3'].includes(e.key)) { setLevel(Number(e.key)); return; }
-    if (e.key === 'p') togglePara();
+    if (ROLE_OF_KEY[key]) { e.preventDefault(); setRole(ROLE_OF_KEY[key]); return; }
+    if (['1', '2', '3'].includes(key)) { setLevel(Number(key)); return; }
+    if (key === 'p') togglePara();
   });
-  $('#get-epub').onclick = async () => {
-    /** @type {HTMLDetailsElement} */ ($('#downloads')).open = false;
-    try {
-      await fresh();
-      host.status('ساختن EPUB (با تصویرها)…');
-      const r = await call({ type: 'epub', meta: { title: host.docs[0]?.stem, ...(S.corrections.book?.meta ?? {}) } });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([r.bytes], { type: 'application/epub+zip' }));
-      a.download = `${host.docs[0]?.stem ?? 'book'}.epub`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      host.status('EPUB آماده شد.');
-    } catch (e) {
-      host.status(`EPUB ساخته نشد: ${e instanceof Error ? e.message : e}`, true);
-    }
-  };
+  $('#get-epub').onclick = () => { /** @type {HTMLDetailsElement} */ ($('#downloads')).open = false; saveEpub(); };
   $('#toast-undo').onclick = () => undo();
   $('#save-corrections').onclick = () => {
     const a = document.createElement('a');

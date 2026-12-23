@@ -5,6 +5,7 @@
 
 import * as book from './book.js';
 import * as store from './store.js';
+import { initUx } from './ux.js';
 
 const $ = (/** @type {string} */ sel) => /** @type {HTMLElement} */ (document.querySelector(sel));
 const statusEl = $('#status'), barEl = /** @type {HTMLProgressElement} */ ($('#bar'));
@@ -87,6 +88,7 @@ const loading = (async () => {
 })().catch((e) => status(`مدل‌ها بارگذاری نشدند: ${e.message}`, true));
 
 book.init({ docs, current: () => current, show: (p) => { show(p); if (p.status === 'waiting') readNext(p); }, pageImage, ocr: call, status });
+initUx({ current: () => current, save });
 
 // ---- files in --------------------------------------------------------------------------------
 
@@ -188,7 +190,9 @@ async function addFiles(files, handles = []) {
     }
   }
   if (!docs.length) return;
-  drop.hidden = true;
+  $('#start').hidden = true;
+  document.body.classList.add('open');
+  $('#add-text').textContent = 'باز کردن فایل دیگر';
   $('#recent').hidden = true;
   listEl.hidden = viewEl.hidden = false;
   book.setMode(document.body.classList.contains('book'));
@@ -237,6 +241,7 @@ async function showRecent() {
   const list = await store.recent().catch(() => []);
   el.replaceChildren();
   el.hidden = !list.length;
+  $('#work').classList.toggle('back', list.length > 0);
   if (!list.length) return;
   const h = document.createElement('h3');
   h.textContent = 'کتاب‌هایی که پیش‌تر خوانده‌اید';
@@ -469,6 +474,7 @@ function setThumb(p) {
 function setStatus(p, s) {
   p.status = s;
   if (p.el) p.el.className = `thumb ${s}${p === current ? ' current' : ''}`;
+  book.progress();
 }
 
 // ---- one page: image, boxes, text --------------------------------------------------------------
@@ -497,7 +503,7 @@ $('#page-prev').onclick = () => step(-1);
 $('#page-next').onclick = () => step(1);
 document.addEventListener('keydown', (e) => {
   const t = /** @type {HTMLElement} */ (e.target);
-  if (e.ctrlKey || e.metaKey || e.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable) return;
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
   e.preventDefault();
   step(e.key === 'ArrowLeft' ? 1 : -1); // a right-to-left book: the next page is to the left

@@ -12,7 +12,7 @@
   <h1>ParisaOCR <span>وب</span></h1>
   <label class="button primary" id="add">
     <input id="files" type="file" accept="image/*,application/pdf,.pdf" multiple>
-    افزودن تصویر یا PDF
+    <span id="add-text">باز کردن فایل</span>
   </label>
   <div id="mode" role="group" aria-label="حالت">
     <button data-mode="text" class="on">متن</button>
@@ -39,24 +39,39 @@
       <label class="button book-only"><input id="load-corrections" type="file" accept=".json,application/json">بارگذاری اصلاحات</label>
     </div>
   </details>
+  <button id="report" title="گزارش اشکال (F1)">گزارش اشکال</button>
+  <button id="help" title="راهنما و کلیدها (؟)" aria-label="راهنما">؟</button>
 </header>
 <div id="issues" hidden>
-  <span id="issue-counts"></span>
+  <ol id="steps">
+    <li id="step-read"><b>۱</b> خواندن <small></small></li>
+    <li id="step-check"><button><b>۲</b> بررسی <small></small></button></li>
+    <li id="step-out"><button><b>۳</b> گرفتن EPUB</button></li>
+  </ol>
   <button id="issue-prev" title="مورد قبلی">‹</button>
   <button id="issue-next" title="مورد بعدی (کلید n)">مورد بعدی ›</button>
-  <span id="issue-now"></span>
-  <button id="issue-ok" hidden title="این مورد درست است؛ دیگر نشان داده نشود">درست است</button>
+  <span id="issue-counts"></span>
   <span class="spacer"></span>
   <span id="book-state" hidden></span>
-  <span id="book-built" class="muted"></span>
+  <span id="book-built" hidden></span>
   <button id="book-bare" title="صفحه بی علامت‌ها (کلید m)">بی علامت</button>
   <button id="book-undo" disabled title="Ctrl+Z">واگرد</button>
 </div>
 <main id="work">
-  <label id="drop">
-    <strong>تصویر یا PDF را این‌جا رها کنید</strong>
-    <span>یا برای انتخاب کلیک کنید. PNG، JPEG، WebP یا PDF. فایل‌ها از دستگاه شما بیرون نمی‌روند: مدل‌ها همین‌جا، در مرورگر، اجرا می‌شوند.</span>
-  </label>
+  <section id="start">
+    <h2>از اسکن فارسی چه می‌خواهید بسازید؟</h2>
+    <div id="goals" role="group" aria-label="هدف">
+      <button data-mode="book"><strong>کتاب الکترونیکی (EPUB)</strong>
+        <span>برای خواندن در گوشی و کتاب‌خوان: فصل‌ها، پانویس‌ها و تصویرها سر جای خودشان. برنامه جاهای مشکوک را یکی‌یکی نشان می‌دهد تا درستشان کنید.</span></button>
+      <button data-mode="text"><strong>متن یا PDF قابل جستجو</strong>
+        <span>همان صفحه‌ها، با متنی که می‌شود جستجو و رونویسی کرد. کار دیگری لازم نیست.</span></button>
+    </div>
+    <label id="drop">
+      <strong>فایل PDF یا تصویر را این‌جا رها کنید</strong>
+      <span>یا برای انتخاب کلیک کنید</span>
+    </label>
+    <p class="muted">فایل‌ها از دستگاه شما بیرون نمی‌روند. کارتان در همین مرورگر ذخیره می‌شود و هر وقت برگردید از همان‌جا ادامه می‌دهید.</p>
+  </section>
   <section id="recent" hidden></section>
   <nav id="pages" aria-label="صفحه‌ها" hidden></nav>
   <section id="view" hidden>
@@ -78,16 +93,57 @@
   </section>
   <section id="book-side" hidden>
     <div class="bar"><span id="book-page"></span><button id="book-pic" title="دور بخشی از صفحه کادر بکشید تا تصویر شود (g)">کادر تصویر</button><button id="book-cut" title="روی تصویر، جایی را بزنید که پانویس‌ها از آن شروع می‌شوند">مرز پانویس‌ها</button><button id="book-revert" title="همه‌ی تغییرهای این صفحه برگردد">بازگرداندن صفحه</button></div>
+    <div id="issue-card" hidden><p><b id="issue-pos"></b> <span id="issue-now"></span></p><div id="issue-acts" class="row"></div></div>
     <div id="pop" hidden></div>
-    <div id="book-tabs" class="bar"><button data-tab="preview" class="on">در EPUB</button><button data-tab="notes">پانویس‌ها</button><button data-tab="toc">فهرست</button></div>
+    <div id="tip" hidden><p>روی هر خط صفحه بزنید تا نقش یا متنش را عوض کنید. برای چند خط، دورشان کادر بکشید. «مورد بعدی» شما را به جاهای مشکوک می‌برد. هر تغییری با «واگرد» برمی‌گردد.</p><button id="tip-ok">فهمیدم</button></div>
+    <div id="book-tabs" class="bar"><button data-tab="preview" class="on">در EPUB</button><button data-tab="notes">پانویس‌ها</button><button data-tab="toc">فهرست</button><button data-tab="issues">موارد</button></div>
     <div id="book-preview-pane"><iframe id="book-preview" title="این صفحه در EPUB" hidden></iframe><p id="book-preview-none" class="muted">این صفحه در متن EPUB نیامده (فهرست، صفحه‌ی سفید، یا کنار گذاشته شده)، یا کتاب هنوز ساخته نشده.</p></div>
     <div id="book-notes" hidden></div>
     <div id="book-toc" hidden></div>
+    <div id="book-issues" hidden></div>
     <div class="legend bar">
       <span class="r-body">متن</span><span class="r-heading">عنوان</span><span class="r-note">پانویس</span><span class="r-verse">شعر</span><span class="r-quote">نقل‌قول</span><span class="r-caption">زیرنویس</span><span class="r-header">سرصفحه/شماره</span><span class="r-noise">حذف</span>
     </div>
   </section>
 </main>
+<dialog id="export">
+  <form method="dialog">
+    <h2>گرفتن EPUB</h2>
+    <label>عنوان <input name="title" dir="auto"></label>
+    <label>نویسنده <input name="author" dir="auto"></label>
+    <label>مترجم <input name="translator" dir="auto"></label>
+    <p id="export-note"></p>
+    <div class="row"><button id="export-go" class="primary" value="go">ساختن EPUB</button><button value="">بستن</button></div>
+  </form>
+</dialog>
+<dialog id="help-box">
+  <form method="dialog">
+    <h2>راهنما</h2>
+    <ol>
+      <li><b>خواندن:</b> صفحه‌ها یکی‌یکی خوانده می‌شوند. لازم نیست صبر کنید؛ صفحه‌های خوانده‌شده را می‌شود همان وقت درست کرد.</li>
+      <li><b>بررسی:</b> «مورد بعدی» را بزنید. کنار صفحه نوشته می‌شود اشکال چیست و چه می‌شود کرد. اگر اشکالی نیست «درست است» را بزنید.</li>
+      <li><b>گرفتن EPUB:</b> هر وقت خواستید، حتی اگر موردی مانده باشد.</li>
+    </ol>
+    <table>
+      <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>صفحه‌ی بعدی، قبلی</td><td><kbd>n</kbd></td><td>مورد بعدی</td></tr>
+      <tr><td><kbd>m</kbd></td><td>صفحه بی علامت‌ها</td><td><kbd>Ctrl+Z</kbd></td><td>واگرد</td></tr>
+      <tr><td><kbd>g</kbd></td><td>کشیدن کادر تصویر</td><td><kbd>Esc</kbd></td><td>رها کردن انتخاب</td></tr>
+    </table>
+    <p>وقتی خطی انتخاب شده:</p>
+    <div id="help-roles"></div>
+    <p class="muted">کلیدها با صفحه‌کلید فارسی هم کار می‌کنند. رنگ دور هر خط، نقش آن است.</p>
+    <div class="row"><button class="primary">بستن</button></div>
+  </form>
+</dialog>
+<dialog id="report-box">
+  <form method="dialog">
+    <h2>گزارش اشکال</h2>
+    <p class="muted">یک فایل روی دستگاه خودتان ذخیره می‌شود و چیزی فرستاده نمی‌شود. وضع همین صفحه، تغییرهایش و آخرین کارهایی که کرده‌اید در آن است.</p>
+    <label>چه کردید و چه شد؟ <textarea name="note" rows="4" dir="auto"></textarea></label>
+    <label class="check"><input type="checkbox" name="image" checked> تصویر این صفحه هم در فایل باشد</label>
+    <div class="row"><button id="report-go" class="primary" value="go">ذخیره‌ی گزارش</button><button value="">بستن</button></div>
+  </form>
+</dialog>
 <footer>
   <p><a href="https://github.com/givia/ParisaOCR">ParisaOCR</a>: مدل خواندن parisaocr-fa-0.2 و آشکارساز خط PP-OCRv6، روی onnxruntime-web. نرم‌افزار آزاد (Apache-2.0).</p>
 </footer>

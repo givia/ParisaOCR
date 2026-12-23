@@ -32,7 +32,7 @@ details > summary::-webkit-details-marker { display: none; }
 .menu input { width: 5rem; }
 
 #work { flex: 1; min-height: 0; display: grid; grid-template-columns: 11rem minmax(0, 1.25fr) minmax(0, 1fr); }
-#drop { grid-column: 1 / -1; margin: 2rem auto; max-width: 40rem; align-self: start; display: flex; flex-direction: column; align-items: center; gap: .3rem; border: 2px dashed var(--line); border-radius: 14px; padding: 3rem 1.5rem; cursor: pointer; text-align: center; }
+#drop { display: flex; flex-direction: column; align-items: center; gap: .3rem; border: 2px dashed var(--line); border-radius: 14px; padding: 2.2rem 1.5rem; cursor: pointer; text-align: center; }
 #drop.over, #drop:hover { border-color: var(--accent); }
 #drop span { color: var(--muted); font-size: .9rem; }
 #work.over { outline: 3px dashed var(--accent); outline-offset: -6px; }
@@ -222,3 +222,60 @@ body.book.bare #book-layer rect.tbl, body.book.bare #book-layer text.tbl-tag { d
 #issues > * { flex: none; }
 #issues > #issue-now { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #issues > .spacer { flex: 1 1 0; }
+
+/* ---- the start: what to make, then the file ---- */
+#start { grid-column: 1 / -1; margin: 2rem auto 1rem; width: min(46rem, 92%); align-self: start; display: flex; flex-direction: column; gap: 1rem; text-align: center; }
+#start h2 { margin: 0; font-size: 1.3rem; }
+#start p { margin: 0; font-size: .88rem; }
+#goals { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+#goals button { text-align: start; padding: .9rem 1.1rem; border-width: 2px; border-radius: 12px; display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
+#goals button.on { border-color: var(--accent); background: var(--box-on); }
+#goals span { color: var(--muted); font-size: .86rem; }
+#work:not(:has(#pages:not([hidden]))) { overflow-y: auto; }
+#work.back #recent { order: -1; margin: 1.5rem auto 0; width: min(46rem, 92%); }
+@media (max-width: 640px) { #goals { grid-template-columns: 1fr; } }
+body:not(.open) #mode { display: none; }
+body.open footer { display: none; }
+body.open #add.primary { background: var(--panel); color: var(--ink); border-color: var(--line); }
+
+/* ---- read, check, take ---- */
+#steps { display: flex; gap: .3rem; list-style: none; margin: 0; padding: 0; align-items: center; }
+#steps li { color: var(--muted); display: flex; align-items: center; gap: .3rem; }
+#steps li + li::before { content: "←"; color: var(--muted); }
+#steps li b { display: inline-block; width: 1.4rem; height: 1.4rem; line-height: 1.4rem; text-align: center; border-radius: 50%; background: var(--line); color: var(--ink); font-size: .8rem; }
+#steps li.now { color: var(--ink); font-weight: 600; }
+#steps li.now b { background: var(--accent); color: #fff; }
+#steps li.done b { background: #27ae60; color: #fff; }
+#steps button { color: inherit; font-size: inherit; font-weight: inherit; }
+#steps #step-out.now button { background: var(--accent); color: #fff; border-color: var(--accent); }
+#issues > #issue-counts { flex: 0 1 auto; min-width: 0; overflow: hidden; display: flex; gap: .3rem; color: var(--muted); }
+#issue-counts .chip { flex: none; }
+
+/* the issue looked at, with its ways out */
+#issue-card { flex: none; padding: .6rem .8rem; border-bottom: 1px solid var(--line); border-inline-start: 4px solid var(--bad); font-size: .92rem; }
+#issue-card.solved { border-inline-start-color: #27ae60; }
+#issue-card p { margin: 0 0 .4rem; }
+.row { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+#tip { flex: none; display: flex; gap: .8rem; align-items: center; padding: .6rem .8rem; background: var(--box-on); border-bottom: 1px solid var(--line); font-size: .88rem; }
+#tip p { margin: 0; flex: 1; }
+#tip button { flex: none; }
+#book-issues { flex: 1; overflow-y: auto; padding: .6rem .8rem; font-size: .9rem; }
+#book-issues details { margin-bottom: .6rem; }
+#book-issues summary { font-weight: 600; color: var(--ink); padding: .2rem 0; }
+#book-issues summary::before { content: "▾ "; } #book-issues details:not([open]) summary::before { content: "◂ "; }
+#book-issues .item { display: block; width: 100%; text-align: start; border: 0; border-inline-start: 3px solid transparent; border-radius: 6px; background: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#book-issues .item:hover, #book-issues .item.here { background: var(--bg); }
+#book-issues .item.here { border-inline-start-color: var(--accent); }
+#book-issues small { color: var(--muted); display: inline-block; min-width: 3.2rem; }
+
+dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); width: min(38rem, 92vw); padding: 1.2rem 1.5rem; box-shadow: 0 10px 40px rgba(0, 0, 0, .3); }
+dialog::backdrop { background: rgba(0, 0, 0, .35); }
+dialog h2 { margin: 0 0 .6rem; font-size: 1.15rem; }
+dialog form > label { display: flex; flex-direction: column; margin-bottom: .6rem; font-size: .9rem; }
+dialog form > label.check { flex-direction: row; gap: .5rem; align-items: center; }
+dialog input:not([type=checkbox]), dialog textarea { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+dialog ol { padding-inline-start: 1.2rem; margin: 0 0 .8rem; }
+dialog table { width: 100%; font-size: .9rem; }
+dialog kbd, #help-roles kbd { border: 1px solid var(--line); border-radius: 5px; padding: 0 .4rem; background: var(--bg); font-family: monospace; }
+#help-roles { display: flex; flex-wrap: wrap; gap: .4rem .9rem; font-size: .9rem; }
+#help-roles span { border-inline-start: 4px solid var(--c); padding-inline-start: .4rem; }
