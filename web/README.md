@@ -1,11 +1,12 @@
 # ParisaOCR web
 
-ParisaOCR's line reader in the browser: images or PDFs in, text, hOCR and a searchable PDF out.
+ParisaOCR's line reader in the browser: images or PDFs in, text, hOCR, a searchable PDF
+and EPUB out. Online: https://givia.github.io/ParisaOCR/
+
 The pages are listed as soon as a file is added and read one after another; any page can be looked
 at meanwhile, its lines boxed on the image beside its text (a page not read yet is read next). Nothing is sent
 anywhere; the models run on the user's machine with [ONNX Runtime Web](https://onnxruntime.ai/)
 (on the graphics card with WebGPU when the browser offers it, otherwise WebAssembly on the CPU).
-No EPUB yet.
 
 ```sh
 uv run --with onnx python web/tools/build.py   # puts the models in web/models (after any model change)
@@ -78,5 +79,9 @@ Cloudflare Pages allows (GitHub Pages and Netlify take it). For more than one th
     Cross-Origin-Opener-Policy: same-origin
     Cross-Origin-Embedder-Policy: require-corp
 
-(`serve.py` does; Cloudflare Pages and Netlify can with a `_headers` file). Without them the page
-still works, on one thread, about four times slower.
+(`serve.py` does; Cloudflare Pages and Netlify can with a `_headers` file). GitHub Pages cannot, so
+`coi.js` adds them in the browser with a service worker. Without them the page still works, on one
+thread, about four times slower.
+
+`web/tools/deploy.sh` publishes the page, models included, as the only commit of the branch
+`gh-pages`, which GitHub Pages serves.
