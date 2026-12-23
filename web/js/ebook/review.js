@@ -13,7 +13,9 @@ export const LINE_FIELDS = ['r', 'l', 'n', 'p', 'm', 'a', 'x', 't']; // role, le
 // captions (the port's own): for each of `figures`, the OCR rows of its caption's lines (null: not decided)
 // untables (the port's own): boxes of tables the converter found that are not tables
 // blocks (the port's own): boxes drawn round the parts of the page in the order they are read (columns)
-export const PAGE_FIELDS = ['type', 'pn', 'crop', 'rotate', 'tables', 'figures', 'captions', 'untables', 'keep', 'blocks'];
+// added (the port's own): records, as the OCR gives them, of lines it missed and the person had read; they are
+//   rows of the page after its own
+export const PAGE_FIELDS = ['type', 'pn', 'crop', 'rotate', 'tables', 'figures', 'captions', 'untables', 'keep', 'blocks', 'added'];
 export const MISSING_FIELDS = ['r', 'l', 'n', 'p', 'm', 'a', 't', 'before', 'after'];
 const HISTORY = 300;
 

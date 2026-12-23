@@ -284,4 +284,6 @@ dialog kbd, #help-roles kbd { border: 1px solid var(--line); border-radius: 5px;
 #book-layer rect.order { fill: none; stroke: #6c3fc5; stroke-width: 3; stroke-dasharray: 10 6; pointer-events: none; }
 #book-layer rect.order.on { stroke-dasharray: none; fill: rgba(108, 63, 197, .07); }
 #book-layer text.order-tag { fill: #6c3fc5; font-weight: 700; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 8px; }
+#book-layer rect.gap { fill: rgba(200, 80, 0, .08); stroke: #c85000; stroke-width: 3; stroke-dasharray: 8 5; pointer-events: none; }
+#book-line.on { background: #c85000; color: #fff; border-color: #c85000; }
 #book-order.on { background: #6c3fc5; color: #fff; border-color: #6c3fc5; }

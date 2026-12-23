@@ -7,13 +7,18 @@
 // threshold, and is grown by area * unclip / perimeter on every side. ParisaOCR keeps the axis-aligned
 // bounding box of the result. (RapidOCR traces contours with OpenCV, holes included; here regions
 // are 8-connected components, which give the same outer outlines.)
+//
+// One difference: a region whose rectangle scores too low is kept all the same if the region itself is
+// sure text (INK_MEAN). A raised footnote number at a line's end, or a sloping line, makes the
+// rectangle much larger than the text in it, and whole lines were lost for that. On 168 pages of 34
+// books the lines so lost had a mean of 0.89 to 0.94 over their own pixels, the rest at most 0.71.
 
 import { pyRound, resizeLinearCV } from './imaging.js';
 
 /** @typedef {import('./imaging.js').Img} Img */
-/** @typedef {{ bbox: number[], confidence: number }} DetLine */
+/** @typedef {{ bbox: number[], confidence: number, single?: boolean }} DetLine single: one line, however tall its box */
 
-const THRESH = 0.3, MIN_SIZE = 3, MAX_CANDIDATES = 1000;
+const THRESH = 0.3, MIN_SIZE = 3, MAX_CANDIDATES = 1000, INK_MEAN = 0.8;
 
 export class Detector {
   /** @param {any} ort @param {any} session @param {{ unclipRatio?: number, boxThresh?: number }} [options] */
@@ -70,11 +75,15 @@ export class Detector {
     }
     /** @type {DetLine[]} */
     const out = [];
-    for (const pts of components(mask, width, height).slice(0, MAX_CANDIDATES)) {
-      const rect = minAreaRect(pts);
+    for (const { pts, mean } of components(mask, width, height, pred).slice(0, MAX_CANDIDATES)) {
+      let rect = minAreaRect(pts), single = false;
       if (Math.min(rect.w, rect.h) < MIN_SIZE) continue;
       const score = polygonMean(pred, width, height, corners(rect));
-      if (score < this.boxThresh) continue;
+      if (score < this.boxThresh) {
+        if (mean < INK_MEAN) continue;
+        single = true;
+        rect = uprightRect(pts); // the raised number tilts the smallest rectangle, and its bounding box would take in the next lines
+      }
       const d = (rect.w * rect.h * this.unclipRatio) / (2 * (rect.w + rect.h)); // area * ratio / perimeter
       const grown = { ...rect, w: rect.w + 2 * d, h: rect.h + 2 * d };
       if (Math.min(grown.w, grown.h) < MIN_SIZE + 2) continue;
@@ -90,7 +99,7 @@ export class Detector {
       const rh = Math.trunc(Math.hypot(ordered[0][0] - ordered[3][0], ordered[0][1] - ordered[3][1]));
       if (rw <= 3 || rh <= 3) continue;
       const xs = c.map((p) => p[0]), ys = c.map((p) => p[1]);
-      out.push({ bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], confidence: Math.round(score * 1000) / 1000 });
+      out.push({ bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], confidence: Math.round(score * 1000) / 1000, ...(single ? { single } : {}) });
     }
     return out;
   }
@@ -98,14 +107,15 @@ export class Detector {
 
 /**
  * 8-connected components of a binary mask, each as the points that bound it: the leftmost and
- * rightmost pixel of every row (enough for its convex hull).
- * @param {Uint8Array} mask @param {number} width @param {number} height
- * @returns {number[][][]}
+ * rightmost pixel of every row (enough for its convex hull), and the mean of the map over those of
+ * its pixels above the threshold.
+ * @param {Uint8Array} mask @param {number} width @param {number} height @param {Float32Array} pred
+ * @returns {{ pts: number[][], mean: number }[]}
  */
-function components(mask, width, height) {
+function components(mask, width, height, pred) {
   const label = new Int32Array(width * height);
   const stack = new Int32Array(width * height);
-  /** @type {number[][][]} */
+  /** @type {{ pts: number[][], mean: number }[]} */
   const result = [];
   let next = 0;
   for (let start = 0; start < mask.length; start++) {
@@ -114,12 +124,13 @@ function components(mask, width, height) {
     let top = 0;
     stack[top++] = start;
     label[start] = next;
-    let y0 = height, y1 = -1;
+    let y0 = height, y1 = -1, sum = 0, count = 0;
     /** @type {Map<number, [number, number]>} */
     const rows = new Map();
     while (top) {
       const i = stack[--top];
       const x = i % width, y = (i - x) / width;
+      if (pred[i] > THRESH) { sum += pred[i]; count++; }
       const r = rows.get(y);
       if (!r) rows.set(y, [x, x]);
       else { if (x < r[0]) r[0] = x; if (x > r[1]) r[1] = x; }
@@ -139,7 +150,7 @@ function components(mask, width, height) {
     /** @type {number[][]} */
     const pts = [];
     for (const [y, [a, b]] of rows) { pts.push([a, y]); if (b !== a) pts.push([b, y]); }
-    result.push(pts);
+    result.push({ pts, mean: count ? sum / count : 0 });
   }
   return result;
 }
@@ -199,6 +210,13 @@ function minAreaRect(pts) {
     }
   }
   return /** @type {{ cx: number, cy: number, ux: number, uy: number, w: number, h: number }} */ (best);
+}
+
+/** The upright rectangle around points, as minAreaRect gives one. @param {number[][]} pts */
+function uprightRect(pts) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ux: 1, uy: 0, w: x1 - x0, h: y1 - y0 };
 }
 
 /** The four corners of a rotated rectangle. @param {{ cx: number, cy: number, ux: number, uy: number, w: number, h: number }} r */

@@ -8,11 +8,19 @@
 // - body: two pages in a row of running text before any chapter begin the body (a few pages from the middle of a book
 //   are not its title pages).
 // - untitled: a chapter without a title has no empty heading, and the contents call it by the book's title.
+// - inset: six or more indented lines in a row are a quotation set in, not entries of a list
+//   with hanging indents, so the page is no bibliography.
 
 import { median } from './py.js';
 import { DIGITS } from './textutil.js';
 
-export const RULES = { underline: true, star: true, tables: true, body: true, untitled: true };
+export const RULES = { underline: true, star: true, tables: true, body: true, untitled: true, inset: true };
+
+/** Whether the indented lines (their places on the page) hold a long run without a break. @param {number[]} places */
+export function insetRun(places) {
+  let run = 0;
+  return places.some((p, i) => { run = i && p === places[i - 1] + 1 ? run + 1 : 1; return run >= 6; });
+}
 
 const NOTE_START = new RegExp(`^[\\s\\-–.(\\[«]*[${DIGITS}*٭✽✱]`, 'u');
 const mid = (/** @type {any} */ l) => (l.bbox[1] + l.bbox[3]) / 2;

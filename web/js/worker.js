@@ -3,10 +3,11 @@
 // Messages in:  { id, type: 'load', threads, gpu: 'auto' | 'on' | 'off' }
 //               { id, type: 'page', name, width, height, data: ArrayBuffer (RGBA), ebook?: boolean }
 //               { id, type: 'digits', width, height, data: ArrayBuffer (RGBA), boxes: [x0, y0, x1, y1][] }
+//               { id, type: 'box', name, width, height, data: ArrayBuffer (RGBA), box, others: [x0, y0, x1, y1][] }
 // Messages out: { id, type: 'progress', stage }
 //               page: { text, hocr, records (output.jsonl's), smallText, seconds,
 //                       ink?: zlib(np.packbits(gray < 128, axis=1)), notenum?: { row: number } }
-//               { id, threads, gpu, seconds }  /  { id, page }  /  { id, words }  /  { id, error }
+//               { id, threads, gpu, seconds }  /  { id, page }  /  { id, words }  /  { id, records, bbox }  /  { id, error }
 //
 // With ebook set, a page also gives what the EPUB converter needs of its image: its ink, and the
 // note numbers re-read from it (ebook/notenum.js). 'digits' reads crops of a page with decoding
@@ -18,7 +19,7 @@
 // both run on the CPU (WASM, int8 recognizer), and the larger WebGPU runtime is never downloaded.
 
 import { Detector } from './detector.js';
-import { hocr, pageText, readPage, records } from './pipeline.js';
+import { hocr, pageText, readBox, readPage, records } from './pipeline.js';
 import { RAW_LINE, Reader } from './reader.js';
 import { crop } from './imaging.js';
 import { grayFromRGBA } from './pipeline.js';
@@ -135,11 +136,19 @@ async function readDigits(msg) {
   return { words: (await readCrops(gray, msg.boxes)).map((lines) => lines.flat()) };
 }
 
+/** A box a person drew round lines the detector missed. @param {{ name: string, width: number, height: number, data: ArrayBuffer, box: number[], others: number[][] }} msg */
+async function readDrawn(msg) {
+  if (!reader) throw new Error('the models are not loaded');
+  const gray = grayFromRGBA(new Uint8ClampedArray(msg.data), msg.width, msg.height);
+  const { lines, bbox } = await readBox(gray, msg.box, msg.others, reader);
+  return { records: records(msg.name, [lines]), bbox };
+}
+
 self.onmessage = (/** @type {MessageEvent} */ event) => {
   const msg = event.data;
   queue = queue.then(async () => {
     try {
-      const result = msg.type === 'load' ? await load(msg.threads, msg.gpu) : msg.type === 'digits' ? await readDigits(msg) : await page(msg);
+      const result = msg.type === 'load' ? await load(msg.threads, msg.gpu) : msg.type === 'digits' ? await readDigits(msg) : msg.type === 'box' ? await readDrawn(msg) : await page(msg);
       self.postMessage({ id: msg.id, ...result });
     } catch (e) {
       self.postMessage({ id: msg.id, error: String(e instanceof Error ? e.message : e) });

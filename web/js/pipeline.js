@@ -103,9 +103,10 @@ function lineCrop(im, rect, own, boxes) {
  * @param {{ width: number, height: number, scale: number, lines: import('./detector.js').DetLine[] }} record
  * @param {import('./reader.js').Reader} reader
  * @param {Img} [enlarged] gray already resized to record.width x record.height, when the page was enlarged
+ * @param {number} [only] read this line alone, the others being there as its neighbours
  * @returns {Promise<Line[]>}
  */
-export async function recognize(gray, record, reader, enlarged) {
+export async function recognize(gray, record, reader, enlarged, only) {
   const scale = record.scale;
   const work = scale > 1 ? scale : 1;
   const im = work === 1 ? gray : enlarged ?? resize(gray, record.width, record.height, 'lanczos');
@@ -115,9 +116,9 @@ export async function recognize(gray, record, reader, enlarged) {
   const crops = [];
   boxes.forEach((b, k) => {
     const [x0, y0, x1, y1] = b;
-    if (x1 - x0 < 8 || y1 - y0 < 6) return;
+    if (x1 - x0 < 8 || y1 - y0 < 6 || (only !== undefined && k !== only)) return;
     const rect = [Math.max(0, x0 - px), Math.max(0, y0 - py), Math.min(im.width, x1 + px), Math.min(im.height, y1 + py)];
-    const tall = OPTIONS.blockTall && y1 - y0 > 1.8 * medianH && y1 - y0 > Math.floor((2 * OPTIONS.minHeight) / 3);
+    const tall = OPTIONS.blockTall && !record.lines[k].single && y1 - y0 > 1.8 * medianH && y1 - y0 > Math.floor((2 * OPTIONS.minHeight) / 3);
     let c = lineCrop(im, rect, b, boxes);
     let zoom = 1;
     if (c.height < OPTIONS.minHeight) {
@@ -146,6 +147,32 @@ export async function recognize(gray, record, reader, enlarged) {
     }
   });
   return out.filter((l) => Array.from(l.text).length > 4 || l.conf >= OPTIONS.shortConf || isNumber(l.text));
+}
+
+/**
+ * The lines in a box a person drew round text the detector missed: the box shrunk to its ink (what
+ * lies in the lines already read left out), then read as any other.
+ * @param {Img} gray the page @param {number[]} box @param {number[][]} others the page's line boxes
+ * @param {import('./reader.js').Reader} reader @returns {Promise<{ lines: Line[], bbox: number[] | null }>} bbox: the ink's
+ */
+export async function readBox(gray, box, others, reader) {
+  const [bx0, by0, bx1, by1] = [Math.max(0, Math.floor(box[0])), Math.max(0, Math.floor(box[1])), Math.min(gray.width, Math.ceil(box[2])), Math.min(gray.height, Math.ceil(box[3]))];
+  const near = others.filter((o) => o[0] < bx1 && o[2] > bx0 && o[1] < by1 && o[3] > by0);
+  let x0 = bx1, y0 = by1, x1 = -1, y1 = -1;
+  for (let y = by0; y < by1; y++) {
+    const row = near.filter((o) => y >= o[1] && y < o[3]);
+    for (let x = bx0; x < bx1; x++) {
+      if (gray.data[y * gray.width + x] >= 128 || row.some((o) => x >= o[0] && x < o[2])) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 - x0 < 8 || y1 - y0 < 6) return { lines: [], bbox: null };
+  const bbox = [x0, y0, x1 + 1, y1 + 1];
+  const record = { width: gray.width, height: gray.height, scale: 1, lines: [bbox, ...others].map((b) => ({ bbox: b, confidence: 1 })) };
+  return { lines: await recognize(gray, record, reader, undefined, 0), bbox };
 }
 
 /** Only a number, maybe with leader dots or dashes around it ("۱۲", "...۲", "- ۳ -"). @param {string} text */

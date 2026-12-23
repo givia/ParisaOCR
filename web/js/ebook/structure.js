@@ -25,7 +25,7 @@
 // functions below. Start dicts ({kind, title, ...}) are plain objects; dicts that end up in the book are Maps.
 
 import { make } from './graph.js';
-import { RULES } from './rules.js';
+import { RULES, insetRun } from './rules.js';
 import { metrics } from './layout.js';
 import * as labels from './labels.js';
 import * as marksMod from './marks.js';
@@ -1626,6 +1626,7 @@ function hangingPage(L, lines) {
   };
   const cont = [];
   for (let i = 1; i < lines.length; i++) if (indented(lines[i])) cont.push(i);
+  if (RULES.inset && insetRun(cont)) return false;
   return cont.length >= 3 && cont.length >= 0.25 * lines.length && cont.filter((i) => full(lines[i - 1])).length >= 0.7 * cont.length;
 }
 

@@ -74,6 +74,9 @@ const S = {
   cut: false, // waiting for a click where the footnotes begin
   /** @type {number | 'crop' | null} */ pic: null, // the picture picked on the page: its index, or a picture page's crop
   order: false, // boxes drawn now put the page's parts in reading order
+  addLine: false, // waiting for a box drawn round a line the OCR missed
+  /** @type {number[] | null} */ gap: null, // a box drawn where no line was read: read it, or make it a picture?
+  adding: false, // that line is being read
   drawPic: false, // waiting for a box drawn round a part of the page that is a picture
   /** @type {number | null} */ capFor: null, // the picture whose caption lines are being picked
   /** @type {number | null} */ tbl: null, // the picked table the converter found
@@ -170,10 +173,26 @@ async function picture(msg) {
 
 // ---- pages in, builds out -----------------------------------------------------------------------
 
+/** The lines a person had read where the OCR missed them. @param {any} p @returns {any[]} */
+const addedOf = (p) => S.corrections.pages[p.index]?.page?.added ?? [];
+/** @type {Map<number, string>} page index -> the added lines its page has now */
+const sentAdded = new Map();
+
+/** Page P's rows: the OCR's, then the lines the person added (the converter told, if they changed). @param {any} p */
+function syncAdded(p) {
+  if (!p.result?.records) return;
+  const added = addedOf(p), key = JSON.stringify(added);
+  if (key === (sentAdded.get(p.index) ?? '[]')) return;
+  p.read ??= p.result.records; // what the reader gave; the page as kept in the browser stays that
+  p.result = { ...p.result, records: [...p.read, ...added] };
+  addPage(p);
+}
+
 /** A page read: what the converter keeps of it. @param {any} p */
 export function addPage(p) {
   const r = p.result;
   if (!r?.ink) return;
+  sentAdded.set(p.index, JSON.stringify(addedOf(p)));
   worker.postMessage({ type: 'page', index: p.index, id: p.name, width: p.width, height: p.height, records: r.records, ink: r.ink, notenum: r.notenum ?? {} });
   if (S.on) soon();
 }
@@ -205,9 +224,10 @@ export function reset() {
   clearTimeout(timer);
   timer = 0;
   lastStart = lastSeconds = 0;
-  Object.assign(S, { view: null, key: '', sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, order: false, capFor: null, tbl: null, stale: false });
+  Object.assign(S, { view: null, key: '', sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, addLine: false, gap: null, order: false, capFor: null, tbl: null, stale: false });
   for (const url of cut.values()) URL.revokeObjectURL(url);
   cut.clear();
+  sentAdded.clear();
   worker.postMessage({ type: 'reset' });
   $('#book-built').textContent = '';
   const frame = /** @type {HTMLIFrameElement} */ ($('#book-preview'));
@@ -221,6 +241,7 @@ async function rebuild() {
   const gen = S.gen, edits = S.edits;
   const read = host.docs.flatMap((d) => d.pages).filter((p) => p.status === 'done' && p.result?.ink);
   if (!read.length) return;
+  for (const p of read) syncAdded(p); // corrections loaded, or taken back
   S.building = true;
   lastStart = Date.now();
   setBuilding(true);
@@ -339,7 +360,7 @@ function pinned(decided, edits) {
 }
 
 const NAME_OF_FIELD = /** @type {Record<string, string>} */ ({ x: 'متن خط عوض شد', n: 'شماره‌ی پانویس عوض شد', m: 'نشانه‌ی پانویس عوض شد', l: 'سطح عنوان عوض شد', p: 'آغاز بند عوض شد',
-  type: 'نوع صفحه عوض شد', pn: 'شماره‌ی چاپی صفحه عوض شد', figures: 'تصویرهای صفحه عوض شد', captions: 'زیرنویس تصویر عوض شد', crop: 'برش تصویر عوض شد', rotate: 'تصویر چرخید', untables: 'جدول برداشته شد', blocks: 'ترتیب خواندن عوض شد', keep: 'این صفحه در کتاب می‌آید' });
+  type: 'نوع صفحه عوض شد', pn: 'شماره‌ی چاپی صفحه عوض شد', figures: 'تصویرهای صفحه عوض شد', captions: 'زیرنویس تصویر عوض شد', crop: 'برش تصویر عوض شد', rotate: 'تصویر چرخید', untables: 'جدول برداشته شد', blocks: 'ترتیب خواندن عوض شد', added: 'خط به صفحه افزوده شد', keep: 'این صفحه در کتاب می‌آید' });
 let toastTimer = 0;
 /** Say what EDITS did, with a way back: a key pressed by mistake must not pass unseen. @param {any} edits */
 function toast(edits) {
@@ -374,7 +395,8 @@ function undo() {
   S.stale = true;
   $('#toast').hidden = true;
   keep();
-  if (entry.pdf) { const p = pageOf(entry.pdf); if (p && p !== host.current()) host.show(p); }
+  S.sel = [];
+  if (entry.pdf) { const p = pageOf(entry.pdf); if (p) { syncAdded(p); if (p === host.current()) draw(); } if (p && p !== host.current()) host.show(p); }
   later(10);
 }
 
@@ -432,14 +454,23 @@ export function draw() {
   drawOrder(p, d, layer);
   if (S.linking) drawWords(p, d, layer);
   const hint = $('#hint');
-  hint.hidden = !S.linking && !S.cut && !S.drawPic && !S.order && S.capFor === null;
+  hint.hidden = !S.linking && !S.cut && !S.drawPic && !S.addLine && !S.adding && !S.order && S.capFor === null;
   hint.textContent = S.linking ? `روی واژه‌ای از متن بزنید که نشانه‌ی پانویس ${fa.format(S.linking.num)} بعد از آن می‌آید. Esc: لغو`
     : S.cut ? 'روی تصویر، جایی را بزنید که پانویس‌ها از آن شروع می‌شوند. Esc: لغو'
     : S.capFor !== null ? 'روی خط(های) زیرنویس این تصویر بزنید؛ زدن دوباره پیوندش را برمی‌دارد. Esc یا Enter: پایان'
+    : S.adding ? 'در حال خواندن خط…'
+    : S.addLine ? 'دور خطی که جا افتاده کادر بکشید تا خوانده و به متن افزوده شود. Esc: لغو'
     : S.order ? 'دور هر ستون یا تکه کادر بکشید، به ترتیبی که خوانده می‌شود. Esc: پایان'
     : S.drawPic ? (d.kind === 'figure' ? 'دور بخشی از صفحه که تصویر است کادر بکشید (برش تصویر). Esc: لغو' : 'دور بخشی از صفحه که باید تصویر شود کادر بکشید. خط‌های درون کادر جزو تصویر می‌شوند. Esc: لغو') : '';
   $('#book-pic').classList.toggle('on', S.drawPic);
   $('#book-order').classList.toggle('on', S.order);
+  $('#book-line').classList.toggle('on', S.addLine);
+  if (S.gap) {
+    const g = document.createElementNS(SVG, 'rect'), [x0, y0, x1, y1] = S.gap;
+    g.setAttribute('x', String(x0)); g.setAttribute('y', String(y0)); g.setAttribute('width', String(x1 - x0)); g.setAttribute('height', String(y1 - y0));
+    g.setAttribute('class', 'gap');
+    layer.append(g);
+  }
   placePop(p, d);
   renderCard();
 }
@@ -798,6 +829,49 @@ function orderPop(p, d) {
   pop.querySelector('#order-done')?.addEventListener('click', () => { S.order = false; draw(); });
 }
 
+/** The menu of a box drawn where nothing was read. @param {any} p @param {any} d */
+function gapPop(p, d) {
+  const pop = $('#pop'), box = /** @type {number[]} */ (S.gap);
+  pop.dataset.rows = '';
+  pop.innerHTML = '<div class="row"><b>این‌جا خطی خوانده نشده</b><span class="muted">اگر متنی جا افتاده، برنامه همین کادر را می‌خواند و به متن می‌افزاید.</span></div>'
+    + '<div class="row"><button id="gap-read" class="primary">خواندن و افزودن این خط</button><button id="gap-pic">تصویر است</button><button id="gap-no">هیچ‌کدام</button></div>';
+  pop.hidden = false;
+  pop.querySelector('#gap-read')?.addEventListener('click', () => addLine(p, box));
+  pop.querySelector('#gap-pic')?.addEventListener('click', () => { S.gap = null; setPic(p, d, null, box); });
+  pop.querySelector('#gap-no')?.addEventListener('click', () => { S.gap = null; draw(); });
+}
+
+/** Read what stands in BOX of page P and add it to the page's lines. @param {any} p @param {number[]} box */
+async function addLine(p, box) {
+  if (S.adding) return;
+  const gen = S.gen;
+  S.adding = true;
+  S.addLine = false;
+  S.gap = null;
+  S.sel = [];
+  draw();
+  try {
+    const img = await host.pageImage(p);
+    const others = Object.values(rowsOf(p)).map((r) => r.bbox);
+    const r = await host.ocr({ type: 'box', name: p.name, width: img.width, height: img.height, data: img.data.buffer, box, others }, [img.data.buffer]);
+    if (gen !== S.gen) return; // another book was opened meanwhile
+    if (!r.bbox) { host.status('در این کادر متن تازه‌ای نیست: یا خالی است یا خطش از پیش خوانده شده.', true); return; }
+    // the person vouches for the line, so the converter must not drop it as a bad reading; read as nothing, it is theirs to type
+    const lines = (r.records.length ? r.records : [{ page: p.name, column: 0, bbox: r.bbox, text: '؟', words: [] }]).map((/** @type {any} */ x) => ({ ...x, conf: 100 }));
+    const first = p.result.records.length, d = S.view?.pages?.[p.index];
+    if (!d) return;
+    edit(p, { page: { added: [...addedOf(p), ...lines] } });
+    syncAdded(p);
+    lines.forEach((/** @type {any} */ _, /** @type {number} */ k) => { d.lines[first + k] ??= { r: 'body', p: false }; }); // until the build says
+    if (host.current() === p) S.sel = lines.map((/** @type {any} */ _, /** @type {number} */ k) => first + k);
+  } catch (e) {
+    host.status(`خط خوانده نشد: ${e instanceof Error ? e.message : e}`, true);
+  } finally {
+    S.adding = false;
+    draw();
+  }
+}
+
 /** The menu of the picked picture. @param {any} p @param {any} d */
 function picPop(p, d) {
   const pop = $('#pop');
@@ -880,6 +954,7 @@ function removeMark(row, i) {
 function placePop(p, d) {
   const pop = $('#pop');
   if (S.order) { orderPop(p, d); return; }
+  if (S.gap) { gapPop(p, d); return; }
   if (S.pic !== null && !S.drawPic) { picPop(p, d); return; }
   if (S.tbl !== null && !S.drawPic) { tablePop(p, d); return; }
   if (!S.sel.length || S.cut) { pop.hidden = true; return; }
@@ -1492,6 +1567,8 @@ export function pageShown() {
   S.pic = null;
   S.tbl = null;
   S.drawPic = false;
+  S.addLine = false;
+  S.gap = null;
   S.order = false;
   S.capFor = null;
   draw();
@@ -1536,7 +1613,8 @@ export function init(h) {
     if (!now) return;
     const t = /** @type {SVGElement} */ (e.target);
     const [x, y] = at(e);
-    if (t.dataset?.tbl && !S.drawPic && !S.order && S.capFor === null) { // a table the converter found
+    if (S.gap) { S.gap = null; draw(); }
+    if (t.dataset?.tbl && !S.drawPic && !S.addLine && !S.order && S.capFor === null) { // a table the converter found
       e.preventDefault();
       e.stopImmediatePropagation();
       picDone = true;
@@ -1545,7 +1623,7 @@ export function init(h) {
       return;
     }
     if (S.tbl !== null) { S.tbl = null; draw(); }
-    const fresh = S.drawPic || S.order; // a new box, whatever lies under the pointer
+    const fresh = S.drawPic || S.addLine || S.order; // a new box, whatever lies under the pointer
     if (fresh || t.dataset?.pic) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -1584,10 +1662,12 @@ export function init(h) {
     const done = pic, now = decidedNow();
     pic = null;
     picDone = true;
-    if (done.k === null) S.drawPic = false;
+    const line = S.addLine;
+    if (done.k === null) S.drawPic = S.addLine = false;
     if (!now || !done.moved) { draw(); return; }
     const [x0, y0, x1, y1] = done.now;
     if (x1 - x0 < 10 || y1 - y0 < 10) { draw(); return; } // a click, not a box
+    if (line) { addLine(now.p, done.now); return; }
     if (S.order) { edit(now.p, { page: { blocks: [...blocksOf(now.p, now.d), done.now.map(Math.round)] } }); return; }
     setPic(now.p, now.d, done.k, done.now);
   }, true);
@@ -1621,6 +1701,10 @@ export function init(h) {
     if (!now) return;
     const hit = Object.entries(rowsOf(now.p)).filter(([, r]) => r.bbox[0] < x1 && r.bbox[2] > x0 && r.bbox[1] < y1 && r.bbox[3] > y0).map(([k]) => Number(k));
     S.sel = e.shiftKey ? [...new Set([...S.sel, ...hit])] : hit;
+    // a box that only brushes the lines beside it, on ink nothing was read from: a line is missing there
+    const rows = rowsOf(now.p), over = (/** @type {number} */ k) => Math.min(y1, rows[k].bbox[3]) - Math.max(y0, rows[k].bbox[1]);
+    if (!e.shiftKey && x1 - x0 > 40 && y1 - y0 > 15 && !hit.some((k) => over(k) > 0.5 * Math.min(y1 - y0, rows[k].bbox[3] - rows[k].bbox[1]))
+      && !picsOf(now.p, now.d).length && !(now.d.tables ?? []).length) { S.sel = []; S.gap = [x0, y0, x1, y1]; }
     draw();
   });
   layer.addEventListener('mouseup', (e) => {
@@ -1660,14 +1744,20 @@ export function init(h) {
   $('#help-roles').innerHTML = ROLES.slice(0, 13).map(([r, name, k]) => `<span class="r-${r}"><kbd>${k}</kbd> ${name}</span>`).join('');
   $('#book-undo').onclick = undo;
   $('#book-bare').onclick = bare;
-  $('#book-order').onclick = () => { S.order = !S.order; S.drawPic = false; S.cut = false; S.linking = null; S.sel = []; S.pic = null; S.tbl = null; draw(); };
-  $('#book-pic').onclick = () => { S.drawPic = !S.drawPic; S.order = false; S.sel = []; S.pic = null; draw(); };
-  $('#book-cut').onclick = () => { S.cut = !S.cut; S.order = false; S.sel = []; $('#book-cut').classList.toggle('on', S.cut); document.body.classList.toggle('cutting', S.cut); draw(); };
+  $('#book-line').onclick = () => { S.addLine = !S.addLine; S.gap = null; S.drawPic = false; S.order = false; S.cut = false; S.linking = null; S.sel = []; S.pic = null; S.tbl = null; draw(); };
+  $('#book-order').onclick = () => { S.order = !S.order; S.addLine = false; S.gap = null; S.drawPic = false; S.cut = false; S.linking = null; S.sel = []; S.pic = null; S.tbl = null; draw(); };
+  $('#book-pic').onclick = () => { S.drawPic = !S.drawPic; S.addLine = false; S.gap = null; S.order = false; S.sel = []; S.pic = null; draw(); };
+  $('#book-cut').onclick = () => { S.cut = !S.cut; S.addLine = false; S.gap = null; S.order = false; S.sel = []; $('#book-cut').classList.toggle('on', S.cut); document.body.classList.toggle('cutting', S.cut); draw(); };
   $('#book-revert').onclick = () => {
     const p = host.current();
     if (!p || !S.corrections.pages[p.index]) return;
     review.revertPage(S.corrections, p.index);
+    S.edits += 1;
+    S.stale = true;
+    S.sel = [];
+    syncAdded(p);
     keep();
+    draw();
     later(10);
   };
   for (const b of document.querySelectorAll('#book-tabs button')) {
@@ -1695,8 +1785,9 @@ export function init(h) {
     if (typing) target.blur();
     if (key === 'm') { bare(); return; }
     if (S.capFor !== null && (key === 'Escape' || key === 'Enter')) { S.capFor = null; draw(); return; }
-    if (key === 'Escape') { S.sel = []; S.linking = null; S.cut = false; S.pic = null; S.tbl = null; S.drawPic = false; S.order = false; $('#book-cut').classList.remove('on'); draw(); return; }
-    if (key === 'g') { S.drawPic = !S.drawPic; S.order = false; S.sel = []; S.pic = null; draw(); return; }
+    if (key === 'Escape') { S.sel = []; S.linking = null; S.cut = false; S.pic = null; S.tbl = null; S.drawPic = false; S.addLine = false; S.gap = null; S.order = false; $('#book-cut').classList.remove('on'); draw(); return; }
+    if (key === 'l') { $('#book-line').click(); return; }
+    if (key === 'g') { S.drawPic = !S.drawPic; S.addLine = false; S.gap = null; S.order = false; S.sel = []; S.pic = null; draw(); return; }
     if ((key === 'Delete' || key === 'Backspace') && S.tbl !== null) {
       const now = decidedNow();
       if (now) { e.preventDefault(); untable(now.p, now.d, S.tbl, false); }
