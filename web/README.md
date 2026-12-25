@@ -62,7 +62,9 @@ fallback) both run on it, the recognizer as `parisaocr-fa-0.2.gpu.onnx`: the bun
 with its quantization removed by build.py, the same weights in float, because WebGPU runs 8-bit
 operators slowly, on the CPU. Otherwise both run in WebAssembly with the 8-bit recognizer, and the
 larger WebGPU runtime is not downloaded. `?gpu=off` in the address reads on the CPU, `?gpu=on`
-fails rather than fall back, `?threads=N` sets the CPU threads.
+fails rather than fall back, `?threads=N` sets the CPU threads. Phones read on the CPU with up to
+4 threads (WebGPU is untested there). When loading fails, or goes silent for 40 seconds, the page
+restarts it with simpler settings and remembers them for a month.
 
 PDF pages are rendered with PDF.js at 300 dpi (or 200); the Python package extracts the scan
 images of a scanned PDF instead, so results on PDFs can differ a little.

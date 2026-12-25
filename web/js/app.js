@@ -21,10 +21,12 @@ const fa = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
 // Up to 8 CPU threads (?threads=N in the address to change it): measured in Chromium on 32 pages, 4 threads
 // were about 40% slower than 8, and 16 barely faster.
 const params = new URLSearchParams(location.search);
-const THREADS = Number(params.get('threads')) || Math.max(1, Math.min(8, navigator.hardwareConcurrency || 4));
+// On a phone up to 4 (its other cores are slow ones), and no graphics card: WebGPU is untested there.
+const PHONE = /Android|iPhone|iPad|Mobile/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const THREADS = Number(params.get('threads')) || Math.max(1, Math.min(PHONE ? 4 : 8, navigator.hardwareConcurrency || 4));
 // The graphics card is used when the browser offers one through WebGPU (?gpu=off to read on the CPU,
 // ?gpu=on to fail rather than fall back).
-const GPU = params.get('gpu') === 'off' ? 'off' : params.get('gpu') === 'on' ? 'on' : 'auto';
+const GPU = params.get('gpu') === 'off' ? 'off' : params.get('gpu') === 'on' ? 'on' : PHONE ? 'off' : 'auto';
 const PREVIEW_WIDTH = 1400, THUMB_WIDTH = 160;
 
 /**
@@ -47,18 +49,31 @@ let current = null;
 
 // ---- the worker ------------------------------------------------------------------------------
 
-const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let nextId = 1;
-/** @type {Map<number, { resolve: (v: any) => void, reject: (e: Error) => void, progress?: (s: string) => void }>} */
+/** @type {Map<number, { resolve: (v: any) => void, reject: (e: Error) => void, progress?: (s: string, part?: number) => void }>} */
 const pending = new Map();
-worker.onmessage = (event) => {
-  const msg = event.data, p = pending.get(msg.id);
-  if (!p) return;
-  if (msg.type === 'progress') { p.progress?.(msg.stage); return; }
-  pending.delete(msg.id);
-  if (msg.error) p.reject(new Error(msg.error)); else p.resolve(msg);
-};
-/** @param {any} msg @param {Transferable[]} [transfer] @param {(s: string) => void} [progress] */
+let worker = startWorker();
+
+function startWorker() {
+  const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = (event) => {
+    const msg = event.data, p = pending.get(msg.id);
+    if (!p) return;
+    if (msg.type === 'progress') { p.progress?.(msg.stage, msg.part); return; }
+    pending.delete(msg.id);
+    if (msg.error) p.reject(new Error(msg.error)); else p.resolve(msg);
+  };
+  // the worker could not start or died: nothing asked of it will be answered
+  w.onerror = (event) => giveUp(event.message || 'worker');
+  return w;
+}
+/** @param {string} why */
+function giveUp(why) {
+  const all = [...pending.values()];
+  pending.clear();
+  for (const p of all) p.reject(new Error(why));
+}
+/** @param {any} msg @param {Transferable[]} [transfer] @param {(s: string, part?: number) => void} [progress] */
 function call(msg, transfer = [], progress) {
   const id = nextId++;
   return new Promise((resolve, reject) => {
@@ -74,10 +89,69 @@ function status(text, error = false) {
 }
 
 let readyText = '';
+const percent = new Intl.NumberFormat('fa-IR', { style: 'percent', maximumFractionDigits: 0 });
+// Seconds with the page in view and no word from the worker, after which it is taken to hang.
+const PATIENCE = { download: 60, prepare: 40 };
+const ENGINE = 'parisaocr-engine', MONTH = 30 * 86400e3;
+
+/** One try at loading the models; a worker that goes silent is given up. @param {{ threads: number, gpu: string }} how */
+async function tryLoad(how) {
+  let stage = 'prepare', silent = 0;
+  const timer = setInterval(() => {
+    if (document.hidden || ++silent < PATIENCE[/** @type {'download'} */ (stage)]) return;
+    giveUp(stage === 'download' ? 'دریافت فایل‌ها متوقف شد' : 'آماده‌سازی مدل‌ها تمام نشد');
+  }, 1000);
+  try {
+    return await call({ type: 'load', ...how }, [], (now, part = 0) => {
+      stage = now;
+      silent = 0;
+      status(now === 'download' ? `در حال دریافت مدل‌ها: ${percent.format(part)}` : 'مدل‌ها رسید؛ در حال آماده‌سازی…');
+    });
+  } catch (e) {
+    /** @type {any} */ (e).offline = stage === 'download';
+    throw e;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/** The settings that worked here last time after others hung (kept a month), so as not to wait for them again. */
+function remembered() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(ENGINE) || 'null');
+    return kept && Date.now() - kept.when < MONTH ? kept.how : null;
+  } catch { return null; }
+}
+
+/** The models, with ever simpler settings when a browser fails or hangs with the better ones. */
+async function loadModels() {
+  const threads = crossOriginIsolated ? THREADS : 1;
+  let tries = [{ threads, gpu: GPU }];
+  if (GPU !== 'on') {
+    if (GPU === 'auto') tries.push({ threads, gpu: 'off' });
+    if (threads > 1) tries.push({ threads: 1, gpu: 'off' });
+    const kept = params.has('gpu') || params.has('threads') ? null : remembered();
+    const at = tries.findIndex((t) => t.threads === kept?.threads && t.gpu === kept?.gpu);
+    if (at > 0) tries = tries.slice(at);
+  }
+  for (let i = 0; ; i++) {
+    try {
+      const r = await tryLoad(tries[i]);
+      if (i) try { localStorage.setItem(ENGINE, JSON.stringify({ how: tries[i], when: Date.now() })); } catch { /* only slower next time */ }
+      return r;
+    } catch (e) {
+      if (/** @type {any} */ (e).offline || i === tries.length - 1) throw e;
+      console.warn('loading failed, trying simpler settings:', tries[i], e);
+      worker.terminate();
+      worker = startWorker();
+      status('آماده‌سازی به نتیجه نرسید؛ با تنظیم ساده‌تر دوباره امتحان می‌شود…');
+    }
+  }
+}
+
 const loading = (async () => {
   status('در حال بارگذاری مدل‌ها (بار اول ۱۷ تا ۳۱ مگابایت)…');
-  const threads = crossOriginIsolated ? THREADS : 1;
-  const r = await call({ type: 'load', threads, gpu: GPU });
+  const r = await loadModels();
   state.threads = r.threads;
   state.gpu = r.gpu;
   state.ready = true;
@@ -85,7 +159,7 @@ const loading = (async () => {
     ? 'خواندن با کارت گرافیک (WebGPU).'
     : `${fa.format(r.threads)} رشته‌ی پردازشی${crossOriginIsolated ? '' : ' (این میزبان چندرشته‌ای را اجازه نمی‌دهد؛ کندتر است)'}.`;
   if (!state.busy) status(`آماده است. ${readyText}`);
-})().catch((e) => status(`مدل‌ها بارگذاری نشدند: ${e.message}`, true));
+})().catch((e) => status(`مدل‌ها بارگذاری نشدند: ${e.message}. اینترنت را بررسی کنید و صفحه را دوباره باز کنید؛ اگر پیوند را داخل برنامه‌ی دیگری (مثل تلگرام) باز کرده‌اید، آن را در خود مرورگر باز کنید.`, true));
 
 book.init({ docs, current: () => current, show: (p) => { show(p); if (p.status === 'waiting') readNext(p); }, pageImage, ocr: call, status });
 initUx({ current: () => current, save });

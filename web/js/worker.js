@@ -5,6 +5,8 @@
 //               { id, type: 'digits', width, height, data: ArrayBuffer (RGBA), boxes: [x0, y0, x1, y1][] }
 //               { id, type: 'box', name, width, height, data: ArrayBuffer (RGBA), box, others: [x0, y0, x1, y1][] }
 // Messages out: { id, type: 'progress', stage }
+//               load: stage 'download' with part (0 to 1), then 'prepare' before each slow step; the page
+//               restarts this worker with simpler settings when they stop coming (app.js)
 //               page: { text, hocr, records (output.jsonl's), smallText, seconds,
 //                       ink?: zlib(np.packbits(gray < 128, axis=1)), notenum?: { row: number } }
 //               { id, threads, gpu, seconds }  /  { id, page }  /  { id, words }  /  { id, records, bbox }  /  { id, error }
@@ -17,6 +19,7 @@
 // recognizer as a float model (int8 operators run slowly there, on the CPU). Measured in Chromium on an
 // RTX 4070 Ti, 12 pages: 0.83 s a page against 1.29 s on 8 CPU threads, words found the same. Otherwise
 // both run on the CPU (WASM, int8 recognizer), and the larger WebGPU runtime is never downloaded.
+// The page asks for gpu 'off' on phones: WebGPU is untested there.
 
 import { Detector } from './detector.js';
 import { hocr, pageText, readBox, readPage, records } from './pipeline.js';
@@ -42,22 +45,40 @@ async function gpuAdapter() {
   const gpu = /** @type {any} */ (navigator).gpu;
   if (!gpu) return null;
   try {
-    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+    // some browsers never answer
+    const late = new Promise((resolve) => setTimeout(resolve, 5000, null));
+    const adapter = await Promise.race([gpu.requestAdapter({ powerPreference: 'high-performance' }), late]);
     return adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter) ? adapter : null;
   } catch {
     return null;
   }
 }
 
-/** @param {URL} models @param {string} name */
-async function bytes(models, name) {
-  const response = await fetch(new URL(name, models));
-  if (!response.ok) throw new Error(`${name}: ${response.status} ${response.statusText}`);
-  return new Uint8Array(await response.arrayBuffer());
+const ORT = new URL('../vendor/ort/', import.meta.url); // our own copy, never a CDN
+/** Bytes of the files a load fetches, unpacked: only for the percentage shown. */
+const SIZE = { cpu: 30.9e6, gpu: 62.1e6 };
+
+/** Files fetched side by side, telling how much has come. @param {URL[]} urls @param {number} size @param {(stage: string, part?: number) => void} tell */
+async function download(urls, size, tell) {
+  let got = 0, told = 0;
+  tell('download', 0);
+  return Promise.all(urls.map(async (url) => {
+    const response = await fetch(url);
+    if (!response.ok || !response.body) throw new Error(`${url.pathname.split('/').pop()}: ${response.status} ${response.statusText}`);
+    const parts = [], body = response.body.getReader();
+    for (;;) {
+      const { done, value } = await body.read();
+      if (done) break;
+      parts.push(value);
+      got += value.length;
+      if (performance.now() - told > 250) { told = performance.now(); tell('download', Math.min(1, got / size)); }
+    }
+    return new Uint8Array(await new Blob(parts).arrayBuffer());
+  }));
 }
 
-/** @param {number} threads @param {'auto' | 'on' | 'off'} gpu */
-async function load(threads, gpu = 'auto') {
+/** @param {number} threads @param {'auto' | 'on' | 'off'} gpu @param {(stage: string, part?: number) => void} tell */
+async function load(threads, gpu, tell) {
   const started = performance.now();
   const models = new URL('../models/', import.meta.url);
   const meta = await (await fetch(new URL('recognizer.json', models))).json();
@@ -65,12 +86,14 @@ async function load(threads, gpu = 'auto') {
   if (adapter) {
     try {
       const ort = await import('../vendor/ort/ort.webgpu.min.mjs');
-      setup(ort, threads);
+      const [wasm, detBytes, recBytes] = await download([new URL('ort-wasm-simd-threaded.asyncify.wasm', ORT), new URL(meta.detector, models), new URL(meta.gpuModel, models)], SIZE.gpu, tell);
+      setup(ort, threads, wasm);
       ort.env.webgpu.adapter = adapter;
       const options = { executionProviders: ['webgpu'], graphOptimizationLevel: 'all' };
       // one after the other: onnxruntime-web refuses to create two WebGPU sessions at once
-      const [detBytes, recBytes] = await Promise.all([bytes(models, meta.detector), bytes(models, meta.gpuModel)]);
+      tell('prepare');
       const det = await ort.InferenceSession.create(detBytes, options);
+      tell('prepare');
       const rec = await ort.InferenceSession.create(recBytes, options);
       detector = new Detector(ort, det);
       // all lines of a page in one batch: the GPU is not slower with long batches, and fewer runs are faster
@@ -84,9 +107,13 @@ async function load(threads, gpu = 'auto') {
     }
   }
   const ort = await import('../vendor/ort/ort.wasm.min.mjs');
-  setup(ort, threads);
+  const [wasm, detBytes, recBytes] = await download([new URL('ort-wasm-simd-threaded.wasm', ORT), new URL(meta.detector, models), new URL(meta.model, models)], SIZE.cpu, tell);
+  setup(ort, threads, wasm);
   const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
-  const [det, rec] = await Promise.all([meta.detector, meta.model].map(async (name) => ort.InferenceSession.create(await bytes(models, name), options)));
+  tell('prepare');
+  const det = await ort.InferenceSession.create(detBytes, options);
+  tell('prepare');
+  const rec = await ort.InferenceSession.create(recBytes, options);
   detector = new Detector(ort, det);
   reader = new Reader(ort, rec, meta);
   digits = reader.restricted(ALLOWED);
@@ -94,9 +121,10 @@ async function load(threads, gpu = 'auto') {
   return { threads: ort.env.wasm.numThreads, gpu: false, seconds: (performance.now() - started) / 1000 };
 }
 
-/** @param {any} ort @param {number} threads */
-function setup(ort, threads) {
-  ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href; // our own copy, never a CDN
+/** @param {any} ort @param {number} threads @param {Uint8Array} wasm */
+function setup(ort, threads, wasm) {
+  ort.env.wasm.wasmPaths = ORT.href;
+  ort.env.wasm.wasmBinary = wasm.buffer;
   ort.env.wasm.numThreads = threads;
   ort.env.wasm.proxy = false; // already in a worker
 }
@@ -148,7 +176,7 @@ self.onmessage = (/** @type {MessageEvent} */ event) => {
   const msg = event.data;
   queue = queue.then(async () => {
     try {
-      const result = msg.type === 'load' ? await load(msg.threads, msg.gpu) : msg.type === 'digits' ? await readDigits(msg) : msg.type === 'box' ? await readDrawn(msg) : await page(msg);
+      const result = msg.type === 'load' ? await load(msg.threads, msg.gpu, (stage, part) => self.postMessage({ id: msg.id, type: 'progress', stage, part })) : msg.type === 'digits' ? await readDigits(msg) : msg.type === 'box' ? await readDrawn(msg) : await page(msg);
       self.postMessage({ id: msg.id, ...result });
     } catch (e) {
       self.postMessage({ id: msg.id, error: String(e instanceof Error ? e.message : e) });
