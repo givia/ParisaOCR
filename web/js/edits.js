@@ -83,7 +83,7 @@ export async function save(key, data, rev) {
 /**
  * Put a copy of DATA aside. WHY: 'visit' (as they were when the book was opened, before the first change), 'load' (before a file took their
  * place), 'restore' (before an earlier copy did), 'fit' (before they were moved to a page read again), 'tab' (another
- * tab's). The oldest beyond KEEP of a kind go. WHEN: writes over the copy of that time.
+ * tab's), 'agent' (before an assistant's first change). The oldest beyond KEEP of a kind go. WHEN: writes over the copy of that time.
  * @param {string} key @param {any} data @param {string} why @param {number} [when] @returns {Promise<number>} its time
  */
 export async function backup(key, data, why, when) {

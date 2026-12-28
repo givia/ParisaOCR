@@ -3,6 +3,7 @@
 // Out: text, hOCR, a searchable PDF, and in "book" mode an EPUB the reader corrects (book.js).
 // Nothing leaves the browser.
 
+import * as agent from './agent.js';
 import * as book from './book.js';
 import * as store from './store.js';
 import { initUx } from './ux.js';
@@ -163,6 +164,7 @@ const loading = (async () => {
 
 book.init({ docs, current: () => current, show: (p) => { show(p); if (p.status === 'waiting') readNext(p); }, pageImage, ocr: call, status });
 initUx({ current: () => current, save });
+agent.init();
 
 // ---- files in --------------------------------------------------------------------------------
 
@@ -220,6 +222,7 @@ async function closeAll() {
   listEl.replaceChildren();
   downloads.hidden = true;
   book.reset();
+  agent.forget();
 }
 
 /** @param {File[]} files @param {any[]} [handles] the files' handles, where the browser gives them */

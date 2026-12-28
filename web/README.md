@@ -55,6 +55,17 @@ read now if it is read again at another size (review.js `fit`). `node web/test/e
 files of web/test/edits/, corrections as each version wrote them: add a file there with every new
 kind of correction, and never change one. The rules for new fields are at the top of js/ebook/review.js.
 
+## An assistant that helps
+
+A person can have an AI agent that works in their browser (Claude in Chrome, for one) check the book against
+the scan. «دستیار» gives them the text to send it, says that the agent sends what it sees to its maker, and lists
+what it changed. For the agent the page has commands, `window.parisaocrAgent` (js/agent.js): `await
+parisaocrAgent.help()` describes them. They take page and line numbers where a person clicks and drags, go through
+the same edits (kept, undone and shown alike), and `look` shows lines of the scan enlarged, each over its text, for
+a screenshot. Before the first change the corrections are put aside (`agent` in js/edits.js). The person opens the
+file: agents often cannot give a page a file of a book's size. The names are public, as saved prompts use them:
+add commands, never rename one (test/agent.mjs).
+
 ## Reading: GPU or CPU
 
 The models load in a worker (worker.js). With a WebGPU adapter that is a real GPU (not a software

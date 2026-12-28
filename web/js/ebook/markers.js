@@ -20,6 +20,7 @@
 // PARISAOCR_MARKERNUM=0).
 
 import { WS, strip } from './py.js';
+import { RULES } from './rules.js';
 import { DIGITS, isDigits, toInt } from './textutil.js';
 
 export const MARK = '\ue000';
@@ -50,6 +51,7 @@ export function rereadNumber(ch) {
 const END = '(?=\\n?$)';
 const READ = new RegExp(`[${DIGITS}${MARK}*][.،؛:»)\\]]*${END}`, 'u'); // a word that ends in a marker already
 const QUOTE_MARK = new RegExp(`(?<=[\\u0600-\\u06FF])['‘’\`]+(?=[.،؛:»)]*${END})`, 'u'); // a raised "۱" read as an apostrophe
+const BARE = new RegExp(`[^\\p{L}]+`, 'gu'); // all but letters
 const TRAILING = new RegExp(`([${DIGITS}]+)[.،؛:»)\\]]*${END}`, 'u'); // the number a word ends in
 const GLUED = new RegExp(`(?<=[^${WS}${DIGITS}/\\-(])([${DIGITS}]{1,3})(?=[${WS}.،؛:!?؟»«)\\]\\u200c]|${END})`, 'gu'); // a marker read in the text
 const LEAD_NUMBER = /^[(\[«]?([0-9۰-۹]{1,4}|\*{1,3})/u; // source.LEAD_NUMBER
@@ -102,13 +104,38 @@ function replaceOnce(s, a, b) {
 }
 
 /**
+ * The mark at x written into a line whose text a person typed: their text stays, with PUT after the word they typed
+ * where the OCR has the one the mark stands over, unless they typed a marker there themselves. Not sure which word that
+ * is: the text stays as it is (the note is then an open issue).
+ * @param {any} line @param {number} x @param {string} put
+ */
+function insertTyped(line, x, put) {
+  const ff = line.forced_fields;
+  if (ff.has('m') || ff.has('a')) return; // they set its markers too
+  const words = rtlWords(line);
+  if (!words.length) return;
+  const word = words[wordAt(words, x)], at = line.words.indexOf(word);
+  const typed = line.text.split(' ');
+  const bare = (/** @type {string} */ t) => t.replace(BARE, '');
+  let k = typed.length === line.words.length ? at : -1;
+  if (k < 0 && bare(word.text)) {
+    const same = typed.flatMap((/** @type {string} */ t, /** @type {number} */ i) => (bare(t) === bare(word.text) ? [i] : []));
+    if (same.length === 1) k = same[0];
+  }
+  if (k < 0 || typed.slice(Math.max(0, k - 1), k + 2).some((/** @type {string} */ t) => READ.test(t))) return;
+  typed[k] += put;
+  line.text = typed.join(' ');
+}
+
+/**
  * Put a marker found at x after the word it follows (the word it sits over, or the nearest to its right).
  * A raised digit the recognizer read as a word of its own next to the mark is the marker, and is joined to
  * the word before it. REREAD: the mark's number read on its own, one of the page's NOTES: it takes the place
  * of a number there that is not one of them, or of the unread marker.
  * @param {any} line @param {number} x @param {string} mark @param {string | null} [reread] @param {Set<number | null>} [notes]
  */
-function insert(line, x, mark, reread = null, notes = new Set()) {
+export function insert(line, x, mark, reread = null, notes = new Set()) {
+  if (line.forced_fields?.has('x')) { insertTyped(line, x, reread ? rereadMark(reread) : mark); return; }
   const words = rtlWords(line);
   if (!words.length) return;
   const k = wordAt(words, x);
@@ -130,8 +157,10 @@ function insert(line, x, mark, reread = null, notes = new Set()) {
       wd.text = m ? wd.text.slice(0, m.index) + put + wd.text.slice(m.index + m[0].length) : wd.text + put;
     }
   }
+  // the words in the order they are read: right to left by their places would turn round a run of Latin words
+  const read = RULES.order ? line.words.filter((/** @type {any} */ wd) => words.includes(wd)) : words;
   line.words = words;
-  line.text = words.map((/** @type {any} */ wd) => wd.text).join(' ');
+  line.text = read.map((/** @type {any} */ wd) => wd.text).join(' ');
 }
 
 /** The Persian baseline: the densest row of the line's box. @param {import('./ink.js').Ink} mask @param {any} line */

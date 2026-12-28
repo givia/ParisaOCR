@@ -29,3 +29,23 @@ const [box, ...more] = drawings({ h, w, data }, [[330, 610, 790, 4]], null, [...
 assert.equal(more.length, 0);
 assert.ok(box[0] <= 330 && box[2] >= 700 && box[1] >= 460 && box[3] >= 790, String(box));
 console.log('rules: ok');
+
+// a raised mark the line reader missed: a person's text stays, and Latin words keep their order
+import { MARK, insert } from '../../js/ebook/markers.js';
+const mixed = (extra = {}) => {
+  const words = [['بنام', 800], ['Post', 500], ['Lethargica', 600], ['نامیده', 400], ['شد', 300]].map(([text, x]) => ({ text, bbox: [x, 0, x + 80, 40] }));
+  return { text: words.map((x) => x.text).join(' '), words, bbox: [300, 0, 880, 40], ...extra };
+};
+let l = mixed();
+insert(l, 420, MARK);
+assert.equal(l.text, `بنام Post Lethargica نامیده${MARK} شد`);
+l = mixed({ text: 'به‌نام Post Lethargica نامیده میشد', forced_fields: new Set(['x']) });
+insert(l, 420, MARK);
+assert.equal(l.text, `به‌نام Post Lethargica نامیده${MARK} میشد`);
+l = mixed({ text: 'به‌نام Post Lethargica* نامیده میشد', forced_fields: new Set(['x']) }); // they typed the marker
+insert(l, 420, MARK);
+assert.equal(l.text, 'به‌نام Post Lethargica* نامیده میشد');
+l = mixed({ text: 'یک متن دیگر', forced_fields: new Set(['x']) }); // no telling where: as typed
+insert(l, 420, MARK);
+assert.equal(l.text, 'یک متن دیگر');
+console.log('markers: ok');

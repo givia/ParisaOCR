@@ -67,6 +67,7 @@
   <span class="spacer"></span>
   <span id="book-state" hidden></span>
   <span id="book-built" hidden></span>
+  <button id="agent-open" title="کمک گرفتن از یک دستیار هوش مصنوعی برای بررسی کتاب">دستیار</button>
   <button id="book-bare" title="صفحه بی علامت‌ها (کلید m)">بی علامت</button>
   <button id="book-undo" disabled title="Ctrl+Z">واگرد</button>
 </div>
@@ -140,6 +141,20 @@
     <div class="row"><button class="primary">بستن</button></div>
   </form>
 </dialog>
+<dialog id="agent-box">
+  <form method="dialog">
+    <h2>کمک گرفتن از دستیار هوش مصنوعی</h2>
+    <p>اگر دستیاری دارید که می‌تواند با مرورگر شما کار کند (مثل Claude در Chrome)، می‌تواند فصل‌ها، پانویس‌ها و جاهای مشکوک را با تصویر تطبیق دهد و درست کند. کتاب را همین‌جا باز نگه دارید و این متن را برایش بفرستید:</p>
+    <textarea id="agent-prompt" rows="8" readonly dir="auto" aria-label="متن برای دستیار"></textarea>
+    <p class="warn"><b>توجه:</b> ParisaOCR چیزی از دستگاه شما بیرون نمی‌فرستد، ولی دستیار متن و تصویر صفحه‌هایی را که می‌بیند برای شرکت سازنده‌اش می‌فرستد.</p>
+    <div class="row"><button type="button" id="agent-copy" class="primary">رونوشت متن</button><button value="">بستن</button></div>
+    <h3>کارهای دستیار در این بازدید</h3>
+    <p id="agent-none" class="muted">هنوز کاری نکرده است. هر تغییرش این‌جا می‌آید تا ببینید.</p>
+    <div id="agent-changes"></div>
+    <p class="muted">پیش از اولین تغییر دستیار، از اصلاحات شما نسخه‌ای کنار گذاشته می‌شود. <button type="button" id="agent-back">نسخه‌های قبلی اصلاحات</button></p>
+  </form>
+</dialog>
+<div id="agent-look" hidden><div class="bar"><b id="agent-look-title"></b><span class="spacer"></span><button id="agent-look-close">بستن</button></div><div id="agent-look-body"></div></div>
 <dialog id="help-box">
   <form method="dialog">
     <h2>راهنما</h2>

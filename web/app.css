@@ -301,3 +301,18 @@ body.book #small { display: none; }
   body.book #small { display: block; }
   #issues { flex-wrap: wrap; white-space: normal; }
 }
+
+/* the assistant: what it changed, and the scan enlarged for it, line by line */
+#agent-prompt { width: 100%; box-sizing: border-box; resize: vertical; font-size: .85rem; }
+#agent-box h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
+#agent-changes { max-height: 30vh; overflow: auto; }
+#agent-changes .item { display: block; width: 100%; text-align: start; margin: .15rem 0; font-size: .85rem; white-space: pre-line; }
+#agent-look { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: #fff; color: #111; }
+#agent-look[hidden] { display: none; }
+#agent-look .bar { display: flex; align-items: center; padding: .4rem 1rem; border-bottom: 1px solid #ccc; }
+#agent-look .spacer { flex: 1; }
+#agent-look-body { flex: 1; min-height: 0; overflow: auto; padding: .5rem 12px; box-sizing: border-box; }
+#agent-look-body > div { border-bottom: 1px solid #ddd; padding-bottom: .1rem; margin-bottom: .15rem; }
+#agent-look-body canvas { display: block; max-width: 100%; }
+#agent-look-body p { margin: 0; font-size: 1.05rem; line-height: 1.45; }
+#agent-look-body b { display: inline-block; min-width: 2.2rem; color: #0b57d0; direction: ltr; }

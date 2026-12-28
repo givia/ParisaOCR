@@ -65,7 +65,8 @@ export function joinFractions(L) {
       if (Math.abs(x1(host) - x1(d)) < h(host) && m && m[2]) {
         words[0].text = m[2];
         host.words = words;
-        host.text = words.map((/** @type {any} */ wd) => wd.text).join(' ');
+        host.text = host.forced_fields?.has('x') ? host.text.replace(LEAD_DIGITS, '$2') // as a person typed it
+          : words.map((/** @type {any} */ wd) => wd.text).join(' ');
         host.bbox = [x0(host), y0(host), Math.min(x1(host), x0(d)), y1(host)]; // the numerator is no longer part of it
         L.body = [...L.body.filter((/** @type {any} */ l) => l !== d),
           fraction(m[1], d.text, [x0(d), y0(host), Math.max(x1(d), x1(host)), y1(d)], Math.min(d.conf, host.conf))];

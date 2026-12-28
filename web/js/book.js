@@ -32,7 +32,7 @@ const ROLE_NAME = Object.fromEntries(ROLES.map(([r, n]) => [r, n]));
 const ROLE_OF_KEY = Object.fromEntries(ROLES.map(([r, , k]) => [k, r]));
 const COMMON = ['body', 'heading', 'note', 'caption', 'verse', 'quote', 'noise']; // the roles shown at once in the menu
 const PARA_ROLES = ['body', 'quote', 'reference', 'verse', 'other'];
-const PAGE_TYPES = [['text', 'متن'], ['opening', 'آغاز فصل'], ['part', 'آغاز بخش'], ['contents', 'فهرست'], ['cover', 'جلد'],
+export const PAGE_TYPES = [['text', 'متن'], ['opening', 'آغاز فصل'], ['part', 'آغاز بخش'], ['contents', 'فهرست'], ['cover', 'جلد'],
   ['title', 'صفحه‌ی عنوان'], ['imprint', 'شناسنامه'], ['dedication', 'تقدیم'], ['epigraph', 'سرلوحه'], ['endnotes', 'یادداشت‌های پایانی'],
   ['bibliography', 'کتاب‌نامه'], ['index', 'نمایه'], ['figure', 'تصویر'], ['table', 'جدول'], ['ad', 'آگهی'], ['blank', 'سفید'], ['other', 'دیگر']];
 const GROUPS = { lines: 'خط‌های جامانده', notes: 'پانویس‌ها', chapters: 'فصل‌ها', pages: 'صفحه‌ها' };
@@ -71,6 +71,7 @@ const S = {
    * @type {{ key: string, rev: number, dirty: boolean, running: boolean, blocked: '' | 'newer' | 'tab' | 'load', aside?: number, before: string | null, fitted: boolean }} */
   kept: { key: '', rev: 0, dirty: false, running: false, blocked: '', before: null, fitted: false },
   building: false, again: false, stale: false,
+  /** @type {Set<number>} */ built: new Set(), // the pages the last build had
   /** @type {number[]} */ sel: [],
   /** @type {any} */ linking: null, // a note being tied to its marker: {num}
   issue: -1, // the place in the open issues of the one looked at
@@ -250,7 +251,7 @@ export function reset() {
   clearTimeout(timer);
   timer = 0;
   lastStart = lastSeconds = 0;
-  Object.assign(S, { view: null, key: '', loading: null, corrections: review.empty(), ignored: new Set(), sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, addLine: false, gap: null, order: false, capFor: null, tbl: null, stale: false });
+  Object.assign(S, { view: null, built: new Set(), key: '', loading: null, corrections: review.empty(), ignored: new Set(), sel: [], linking: null, issue: -1, issueAt: null, cut: false, pic: null, drawPic: false, addLine: false, gap: null, order: false, capFor: null, tbl: null, stale: false });
   for (const url of cut.values()) URL.revokeObjectURL(url);
   cut.clear();
   sentAdded.clear();
@@ -277,11 +278,12 @@ async function rebuild() {
   lastStart = Date.now();
   setBuilding(true);
   try {
-    const r = await call({ type: 'build', corrections: S.corrections, meta: { title: host.docs[0]?.stem } },
+    const r = await call({ type: 'build', corrections: S.corrections, meta: { title: host.docs[0]?.stem, ...(S.corrections.book?.meta ?? {}) } },
       (stage) => setBuilding(true, stage));
     if (gen !== S.gen) { S.again = true; return; } // built for a book closed since
     const cur = host.current()?.index, old = JSON.stringify(S.view?.pages?.[cur] ?? null);
     S.view = r.view;
+    S.built = new Set(read.map((p) => p.index));
     lastSeconds = r.seconds;
     for (const pdf of Object.keys(S.corrections.pages)) {
       const p = pageOf(Number(pdf));
@@ -304,9 +306,12 @@ async function rebuild() {
   }
 }
 
-/** Wait for a build that has every change (what is saved must be what is shown). */
+/** Whether pages were read that the last build did not have: the next one is planned, or under way. */
+const behind = () => host.docs.some((d) => d.pages.some((/** @type {any} */ p) => p.status === 'done' && p.result?.ink && !S.built.has(p.index)));
+
+/** Wait for a build that has every change and every page read (what is saved must be what is shown). */
 async function fresh() {
-  while (!S.view || S.stale || S.building) {
+  while (!S.view || S.stale || S.building || behind()) {
     if (S.building) await new Promise((r) => setTimeout(r, 50));
     else { clearTimeout(timer); timer = 0; const view = S.view; await rebuild(); if (S.view === view) return; } // failed: said so already
   }
@@ -442,7 +447,7 @@ async function catchUp() {
   later(10);
 }
 
-const WHY = /** @type {Record<string, string>} */ ({ visit: 'هنگام باز کردن کتاب', load: 'پیش از بارگذاری فایل', restore: 'پیش از برگشت به نسخه‌ای دیگر', fit: 'پیش از خواندن دوباره‌ی صفحه‌ها', tab: 'از زبانه‌ای دیگر' });
+const WHY = /** @type {Record<string, string>} */ ({ visit: 'هنگام باز کردن کتاب', load: 'پیش از بارگذاری فایل', restore: 'پیش از برگشت به نسخه‌ای دیگر', fit: 'پیش از خواندن دوباره‌ی صفحه‌ها', tab: 'از زبانه‌ای دیگر', agent: 'پیش از کار دستیار' });
 /** The copies put aside, to go back to one. */
 async function openBackups() {
   if (!S.kept.key) return;
@@ -538,6 +543,15 @@ function edit(p, edits) {
   keep();
   draw();
   later(700);
+}
+
+/** Name the book: the title is also a chapter's that has none. @param {Record<string, string>} meta */
+function editBook(meta) {
+  review.editBook(S.corrections, { meta });
+  S.edits += 1;
+  S.stale = true;
+  keep();
+  later(10);
 }
 
 function undo() {
@@ -1688,10 +1702,27 @@ async function saveEpub() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     host.status('EPUB آماده شد.');
+    return r.bytes.length;
   } catch (e) {
     host.status(`EPUB ساخته نشد: ${e instanceof Error ? e.message : e}`, true);
   }
 }
+
+// ---- for an assistant -------------------------------------------------------------------------------
+
+/** What agent.js works with: the page's own ways to look and change. */
+export const tools = {
+  S, KIND_TEXT, host: () => host, setMode, pageOf, rowsOf, openIssues, pageMarks, marksEdit, leadNumber, picsOf, capsOf, ownCaps, tablesOf, cropOf, turnOf, picturePage,
+  behind, edit, editBook, undo, setPic, untable, addLine, cutAt, showLines, saveEpub, openBackups,
+  preview: (/** @type {number} */ index) => call({ type: 'preview', index }),
+  /** The corrections as they are, put aside before an assistant's first change. */
+  async putAside() {
+    await loadCorrections();
+    if (S.kept.key) await shelf.backup(S.kept.key, review.clone({ ...S.corrections, ignored: [...S.ignored] }), 'agent');
+  },
+  /** Issue X is no error. @param {any} x */
+  skip(x) { S.ignored.add(x.id); keep(); renderIssues(); },
+};
 
 // ---- mode, keys, setup -----------------------------------------------------------------------------
 
@@ -1888,8 +1919,7 @@ export function init(h) {
     const box = /** @type {HTMLDialogElement} */ ($('#export'));
     if (box.returnValue !== 'go') return;
     const data = new FormData(/** @type {HTMLFormElement} */ (box.querySelector('form')));
-    review.editBook(S.corrections, { meta: Object.fromEntries(['title', 'author', 'translator'].map((k) => [k, String(data.get(k) ?? '').trim()])) });
-    keep();
+    editBook(Object.fromEntries(['title', 'author', 'translator'].map((k) => [k, String(data.get(k) ?? '').trim()])));
     saveEpub();
   });
   let tipped = false;

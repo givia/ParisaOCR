@@ -12,11 +12,13 @@
 //   with hanging indents, so the page is no bibliography.
 // - quotes: three or more lines in a row set in by the same width are a quotation, though they
 //   reach the left margin.
+// - order: a line a marker is written into keeps the order of its words (sorted by their places, a run of Latin
+//   words in a Persian line came out backwards).
 
 import { median } from './py.js';
 import { DIGITS } from './textutil.js';
 
-export const RULES = { underline: true, star: true, tables: true, body: true, untitled: true, inset: true, quotes: true };
+export const RULES = { underline: true, star: true, tables: true, body: true, untitled: true, inset: true, quotes: true, order: true };
 
 /** Whether the indented lines (their places on the page) hold a long run without a break. @param {number[]} places */
 export function insetRun(places) {
