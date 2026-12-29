@@ -1,0 +1,54 @@
+ParisaOCR
+Copyright 2026 Ali Javadi
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes:
+
+- parisaocr/models/ppocrv6-det-small.onnx: the PP-OCRv6 small text detection
+  model of PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR), Copyright
+  PaddlePaddle Authors, licensed under the Apache License, Version 2.0, in the
+  ONNX conversion distributed by RapidOCR (https://github.com/RapidAI/RapidOCR),
+  also under the Apache License, Version 2.0.
+
+- parisaocr/models/parisaocr-fa-0.2.onnx: the default text recognition model,
+  trained with our own code (PyTorch) on the same data as the 0.1 model. See
+  MODEL_CARD.md for its training data, including synthetic lines rendered from
+  Persian and English Wikipedia text (CC BY-SA 4.0).
+
+- parisaocr/models/parisaocr-fa-0.1.safetensors: the earlier text recognition
+  model, trained with Kraken (https://github.com/mittagessen/kraken, Apache
+  License, Version 2.0), used with --model kraken.
+
+- parisaocr/_bidi: the Unicode bidirectional algorithm of Kraken 7.1.1
+  (kraken/lib/bidi), Copyright Benjamin Kiessling, licensed under the Apache
+  License, Version 2.0, copied unchanged except for one import.
+
+- parisaocr/fonts/Vazirmatn-*.ttf: the Vazirmatn font, Regular and Bold
+  (https://github.com/rastikerdar/vazirmatn), Copyright 2015 The Vazirmatn
+  Project Authors, licensed under the SIL Open Font License 1.1
+  (parisaocr/fonts/OFL-Vazirmatn.txt). It is embedded, subset, in the
+  invisible text layer of the searchable PDFs ParisaOCR writes, and whole in
+  the EPUB books it writes, under the same license.
+
+The web page in web/ (not part of the Python package) also includes:
+
+- web/vendor/ort: ONNX Runtime Web 1.31.1 (https://github.com/microsoft/onnxruntime),
+  Copyright Microsoft Corporation, licensed under the MIT License (web/vendor/ort/LICENSE).
+
+- web/vendor/pdfjs: PDF.js 6.5.438 (https://github.com/mozilla/pdf.js), Copyright
+  Mozilla Foundation, licensed under the Apache License, Version 2.0, with its
+  character maps (Adobe, web/vendor/pdfjs/cmaps/LICENSE), standard fonts (Foxit
+  and Liberation, web/vendor/pdfjs/standard_fonts/LICENSE_*) and image decoders
+  (JBIG2, OpenJPEG, QCMS, web/vendor/pdfjs/wasm/LICENSE_*) under their own licenses.
+
+- web/vendor/pdf-lib: pdf-lib 1.17.1 (https://github.com/Hopding/pdf-lib), Copyright
+  Andrew Dillon, licensed under the MIT License (web/vendor/pdf-lib/LICENSE.md); its
+  bundle includes pako (MIT) and tslib (0BSD).
+
+- web/fonts/Vazirmatn-Regular.ttf: a copy of the bundled Vazirmatn font (SIL Open Font
+  License 1.1, web/fonts/OFL-Vazirmatn.txt), for the searchable PDF's text layer.
+
+- web/js/bidi.js: a JavaScript port of parisaocr/_bidi (Kraken, Apache License,
+  Version 2.0, see above); web/js/bidi-data.js is generated from its Unicode
+  Character Database tables (Unicode License v3).
