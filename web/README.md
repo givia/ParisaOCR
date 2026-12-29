@@ -4,8 +4,8 @@ ParisaOCR's line reader in the browser: images or PDFs in, text, hOCR, a searcha
 and EPUB out. Online: https://givia.github.io/ParisaOCR/
 
 The pages are listed as soon as a file is added and read one after another; any page can be looked
-at meanwhile, its lines boxed on the image beside its text (a page not read yet is read next). Nothing is sent
-anywhere; the models run on the user's machine with [ONNX Runtime Web](https://onnxruntime.ai/)
+at meanwhile, its lines boxed on the image beside its text (a page not read yet is read next). No file or text is
+sent anywhere (visits are counted with GoatCounter, js/stats.js); the models run on the user's machine with [ONNX Runtime Web](https://onnxruntime.ai/)
 (on the graphics card with WebGPU when the browser offers it, otherwise WebAssembly on the CPU).
 
 ```sh

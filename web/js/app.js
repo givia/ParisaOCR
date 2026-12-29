@@ -1,10 +1,11 @@
 // The page: files in (images or PDFs), their pages listed at once and read one after another by the
 // worker; any page can be looked at while the others are read (a page not read yet is read next).
 // Out: text, hOCR, a searchable PDF, and in "book" mode an EPUB the reader corrects (book.js).
-// Nothing leaves the browser.
+// No file or text leaves the browser (stats.js counts visits).
 
 import * as agent from './agent.js';
 import * as book from './book.js';
+import { countVisit } from './stats.js';
 import * as store from './store.js';
 import { initUx } from './ux.js';
 
@@ -17,6 +18,7 @@ const cancelBtn = /** @type {HTMLButtonElement} */ ($('#cancel')), downloads = /
 const firstIn = /** @type {HTMLInputElement} */ ($('#first')), lastIn = /** @type {HTMLInputElement} */ ($('#last'));
 const dpiIn = /** @type {HTMLSelectElement} */ ($('#dpi'));
 const SVG = 'http://www.w3.org/2000/svg';
+countVisit();
 
 const fa = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
 // Up to 8 CPU threads (?threads=N in the address to change it): measured in Chromium on 32 pages, 4 threads
