@@ -22,6 +22,7 @@ if (typeof window === 'undefined') {
 } else if (window.isSecureContext && navigator.serviceWorker) {
   const src = document.currentScript.src;
   // The page itself must come through the worker: loaded once more, and only once if that does not help.
-  const again = () => { if (!sessionStorage.getItem('coi')) { sessionStorage.setItem('coi', '1'); location.reload(); } };
+  // Loading again can lose where the visitor came from, so it is kept for stats.js.
+  const again = () => { if (!sessionStorage.getItem('coi')) { sessionStorage.setItem('coi', '1'); sessionStorage.setItem('from', document.referrer); location.reload(); } };
   navigator.serviceWorker.register(src).then(() => navigator.serviceWorker.ready).then(again).catch(() => {});
 }
